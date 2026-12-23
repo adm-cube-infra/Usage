@@ -85,8 +85,29 @@ docker compose config --quiet
 docker compose up -d --wait db
 python3 scripts/bootstrap_db.py
 python3 scripts/cluster_schema.py
-docker compose build web
+# Debian 13 的 docker.io 软件包另装 Buildx。Docker 官方源使用 docker-buildx-plugin。
+if ! docker buildx version; then
+  apt-get update
+  apt-get install -y docker-buildx
+  docker buildx version
+fi
+DOCKER_BUILDKIT=1 docker compose build web
 ```
+
+### PyPI 受限时准备离线包
+
+默认在线安装。离线部署时，在上面的构建命令前暂停。在能访问 PyPI 的 Debian 13 amd64、Python 3.13 环境中，进入同一提交的 Usage 仓库根目录，用空目录下载 Web 和采集端的完整依赖。按仓库清单检查文件名及 SHA-256。
+
+```bash
+set -euo pipefail
+wheelhouse=$(mktemp -d)
+python3 -m pip download --only-binary=:all: -d "$wheelhouse" \
+  -c requirements-constraints.txt -r requirements-web.txt -r requirements-collector.txt
+(cd "$wheelhouse" && sha256sum -c -) <deploy/wheels.sha256
+echo "$wheelhouse"
+```
+
+将校验过的目录内容复制到 M **已生成的** `/root/lab/cluster/deploy/wheels/` 下，回到 cluster 目录执行上面的构建命令。Dockerfile 发现任意 wheel 就会校验整份清单并禁止联网。更换平台需要重新生成和审核清单。计算节点无法访问 PyPI 时，同一批文件也可复制到各节点的 `/root/wheels/`，在第 5 节安装采集器之前执行 `export PIP_NO_INDEX=1 PIP_FIND_LINKS=/root/wheels`。此方法仍需要 Docker 基础镜像和系统软件包。
 
 ## 3. 配置已接入的计算节点
 
