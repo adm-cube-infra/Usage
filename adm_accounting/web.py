@@ -81,6 +81,9 @@ def create_app(role=None):
         app.config["TRUSTED_HOSTS"] = [expected,*BROWSER_SSO]
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
     app.url_map.strict_slashes = False
+    if role in {"web", "portal"}:
+        from .bindings import handle
+        app.add_url_rule("/internal/cube-bindings", "cube_bindings", handle, methods=["POST"])
 
     def binary_request():
         route = request.path

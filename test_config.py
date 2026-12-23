@@ -40,6 +40,17 @@ class ConfigTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode == 0, success, result.stderr)
 
+    def test_instance_binding_credentials(self):
+        key = self.root / "binding.key"
+        key.write_text("a" * 64)
+        self.data["cube"].update(enabled=True, binding_token_file=str(key))
+        self.render()
+        target = self.target / "secrets/iam-bindings"
+        self.assertEqual(target.read_text(), key.read_text())
+        self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+        self.assertIn("/run/adm/iam-bindings:ro", (self.target / "compose.cube.yaml").read_text())
+        self.assertNotIn(key.read_text(), (self.target / "variables.env").read_text())
+
     def test_authentication_host(self):
         self.data["site"]["host_suffix"] = "-val9"
         self.data["cube"]["issuer_slug"] = "usage7ab1"

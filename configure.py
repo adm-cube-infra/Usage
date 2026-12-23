@@ -227,6 +227,12 @@ def generate(cfg):
         },
     )
     if cube["enabled"]:
+        if cube.get("binding_token_file"):
+            key = secret(cube["binding_token_file"])
+            check(re.fullmatch("[a-f0-9]{64}", key), "bindings credential")
+            write("secrets/iam-bindings", key)
+            mount = "      - ${ADM_ETC}/secrets/iam-summary:/run/adm/iam-summary:ro"
+            edit("compose.cube.yaml", {mount: mount + "\n" + mount.replace("iam-summary", "iam-bindings")})
         if cube["slo_token_file"]:
             env["CUBE_SLO_TOKEN"] = secret(cube["slo_token_file"])
         env["CUBE_INTERNAL_HOST"] = values["ADM_HOST"]

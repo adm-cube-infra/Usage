@@ -53,9 +53,11 @@ c["site"]=yaml.safe_load(Path("src/Portal/config.yaml").read_text())["site"]
 c["web"].update(project="usage",host=d["CUBE_INTERNAL_HOST"],external_host=d.get("CUBE_EXTERNAL_HOST",""),etc="/root/lab/unified",release="cube-cluster")
 c["database"]["data"]="/var/lib/adm-accounting/mysql"
 Path("usage/summary").write_text(d["summary_token"])
+Path("usage/bindings").write_text(d["binding_token"])
 c["cube"].update(client=d["client_id"],issuer_slug=d["client_id"],
     edge_path="/var/lib/cube-edge-"+d["client_id"]+"/local",
     slo_token_file="/root/lab/usage/slo",oidc_secret_file="/root/lab/usage/oidc",
+    binding_token_file="/root/lab/usage/bindings",
     summary_token_file="/root/lab/usage/summary")
 c["collector"]["discover_active_uids"]=True
 (p/"config.yaml").write_text(yaml.safe_dump(c,allow_unicode=True))
@@ -63,12 +65,12 @@ PY
 python3 src/Usage/configure.py --config "$BASE/src/Usage/config.yaml" --output "$BASE/cluster"
 cd cluster
 mkdir -p ../unified/secrets /var/lib/adm-accounting/mysql
-cp secrets/{oidc,iam-summary} ../unified/secrets/
+cp secrets/{oidc,iam-summary,iam-bindings} ../unified/secrets/
 for k in root portal report monitor csrf collector;do
   test -s "../unified/secrets/$k" || openssl rand -hex 32 >"../unified/secrets/$k"
 done
-chgrp 10001 ../unified/secrets/{portal,report,monitor,csrf,oidc,iam-summary}
-chmod 440 ../unified/secrets/{portal,report,monitor,csrf,oidc,iam-summary}
+chgrp 10001 ../unified/secrets/{portal,report,monitor,csrf,oidc,iam-summary,iam-bindings}
+chmod 440 ../unified/secrets/{portal,report,monitor,csrf,oidc,iam-summary,iam-bindings}
 python3 - <<'PY'
 import os,yaml,json
 from pathlib import Path
@@ -180,6 +182,11 @@ docker compose config --quiet
 docker compose up -d --wait web
 docker compose exec web python -m adm_accounting.manage reset-password
 cat >/etc/nginx/usage-extra.inc <<'NGINX'
+location = /internal/cube-bindings {
+  allow @M@; deny all;
+  proxy_set_header Host $host;
+  proxy_pass http://127.0.0.1:14885;
+}
 location = /internal/personal-usage {
   allow @M@; deny all;
   proxy_set_header Host $host;
@@ -231,3 +238,9 @@ journalctl -u accounting-collector -u cube-forward -n 25 --no-pager
 ```
 
 最后在门户启用应用、授权并登录。确认 `/auth/cube` 回到台账首页，M 上 `/root/lab/c1/live/snapshot.json` 时间更新，管理页可以查看实时状态。历史数据需要完成账号与节点身份关联并等采集落库。个人中心显示“暂无可查看的计算节点”时先检查关联。若摘要出现 403，检查应用授权、实例的 summary_token 和内网 Nginx 来源规则。升级时先备份数据库、数据卷实际路径、所有 secrets 和 .env，不要删除卷。
+
+## 6. 验收个人报表
+
+使用已获授权的测试成员首次登录该台账。IAM 超级管理员在门户打开 **身份关联**，选择此成员和对应台账的 **计算节点记录**，按 UID 搜索并同时核对节点、用户名和记录时间。预览后输入该成员的用户名确认。每个节点、每个实例单独操作。回到成员的个人台账刷新，核对可见节点和报表。停止共享会收回查询权，历史归属仍保留。
+
+仅已启用的实例显示关联入口。关联请求走实例内网 HTTPS，须允许 M 到达 `/internal/cube-bindings`，保持外网 `/internal/` 禁止访问。实例接入配置中的 `binding_token` 单独挂载给 Web，不能拿摘要令牌替代。旧接入文件没有该项时，更新 Portal 后从门户重新导出该实例的配置。

@@ -31,6 +31,7 @@ cube:
   slo_token_file: ""
   oidc_secret_file: ""
   summary_token_file: ""
+  binding_token_file: ""
 collector:
   node: c1
   local_port: 14336
