@@ -9,7 +9,8 @@ RUN --mount=type=bind,source=deploy,target=/deps,ro \
     else \
         pip install --timeout 12 --retries 2 --no-cache-dir -c requirements-constraints.txt -r requirements-web.txt; \
     fi
-COPY adm_accounting ./adm_accounting
+COPY --chown=0:10001 adm_accounting ./adm_accounting
+RUN chmod -R u=rwX,g=rX,o= ./adm_accounting
 USER 10001:10001
 EXPOSE 8080
 CMD ["gunicorn", "--bind=0.0.0.0:8080", "--workers=1", "--threads=8", "--timeout=145", "adm_accounting.web:create_app()"]

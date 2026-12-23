@@ -93,6 +93,7 @@ if ! docker buildx version; then
   apt-get install -y docker-buildx
   docker buildx version
 fi
+# 需代理访问 Docker Hub 时，构建客户端也要保留 HTTPS_PROXY，供 Buildx 获取匿名令牌。
 DOCKER_BUILDKIT=1 docker compose build web
 ```
 
