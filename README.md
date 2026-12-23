@@ -18,6 +18,31 @@ node --check adm_accounting/static/monitor.js
 
 `compose.yaml` 定义独立的 MySQL 和 Web 容器。Web 容器统一提供门户、台账和实时监控。`deploy/systemd/` 管理宿主机采集，`db/migrations/` 管理追加式 Schema 迁移。运行文件和真实凭据由宿主机生成和维护。Chart.js、Flatpickr 及其 MIT 许可证位于 `adm_accounting/static/vendor/`。
 
+## 部署配置
+
+使用 Python 3.11 或更高版本和 PyYAML 6。首次配置时在当前仓库运行以下命令。
+
+```sh
+python3 -m pip install 'PyYAML>=6,<7'
+install -m 600 config.example.yaml config.yaml
+```
+
+编辑 [示例](config.example.yaml) 的本地副本 `config.yaml`，然后执行以下检查和生成命令。
+
+```sh
+python3 configure.py --check
+python3 configure.py
+python3 -m unittest test_config
+```
+
+配置必须保留示例中的字段。重复键、未知键和非法端口会导致检查失败。生成器读取当前仓库的模板，输出到全新的 `build/`。后续发布可用 `--config 文件路径 --output 新目录`。输出包含部署所需的文件，生成操作不会安装软件、改动在线服务或覆盖旧目录。请使用生成目录中的配置和代码部署。带有密钥的输出目录仅限管理员读取，禁止提交到 Git。
+
+### 台账部署
+
+在生成目录中用 `docker compose config --quiet` 检查 Compose 合并结果。配置使用 `.env` 和 `variables.env`。启用 Cube ID 时会自动加载 `compose.cube.yaml`。将生成的 `secrets/oidc` 和 `secrets/iam-summary` 安装到 `web.etc/secrets/`。空路径表示目标端已提供该凭据。数据库、CSRF 和各角色随机凭据仍由初始化脚本创建。
+
+采集端使用 `collector.env` 和 `deploy/collector.toml`。通过 SSH 转发时，`collector.local_port` 是本机端口，`database.port` 是管理节点的转发目标。保留现有数据卷时，请使用原来的项目名和数据库路径。旧双机独立部署的辅助脚本仅用于历史安装，不参与集中式 Compose 启动。
+
 ## 集成环境
 
 部署前请替换示例地址、域名和节点配置，单独提供密钥、证书与环境变量。跨服务安装脚本和现场运维资料由部署环境单独管理。

@@ -1,0 +1,50 @@
+# 域名不带协议。生产环境可将 host_suffix 设为 ""。
+site:
+  management_ip: 192.0.2.229
+  internal_domain: internal.example.org
+  external_domain: external.example.org
+  host_suffix: "-test"
+web:
+  project: cube-usage
+  label: ADM Cube
+  host: ""  # 默认使用 usage + host_suffix + internal_domain
+  port: 14885
+  timezone: Asia/Shanghai
+  session_hours: 12
+  idle_minutes: 30
+  live_stale_seconds: 10
+  release: dev
+  etc: /etc/adm-accounting
+database:
+  image: mysql:9.7
+  data: /var/lib/adm-accounting/mysql
+  port: 14338
+  max_connections: 48
+  buffer_pool_mib: 384
+cube:
+  enabled: true
+  client: usage
+  issuer_slug: usage
+  ca_path: ../ca.crt
+  edge_path: /var/lib/cube-edge/local
+  slo_token_file: ""
+  oidc_secret_file: ""
+  summary_token_file: ""
+collector:
+  node: c1
+  local_port: 14336
+  db_host: 127.0.0.1
+  interval: 1.0
+  bucket_seconds: 60
+  spool_mib: 256
+  live_gid: 10001
+  discover_active_uids: false
+  include: []
+  exclude: []
+  renames: []  # 例如 [["new", "old"]]
+  uid_epochs: []  # 例如 [["1005", "2"]]
+  cron_seconds: 10
+  login_seconds: 1
+  # enabled 取 auto、"on" 或 "off"，auto 按本机驱动自动识别。
+  nvidia: {enabled: auto, timeout: 2}
+  metax: {enabled: auto, timeout: 2}
