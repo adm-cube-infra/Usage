@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Cube Usage{% endblock %}
+{% block mainclass %}container portal{% endblock %}
+{% block body %}
+{% if identity %}
+  <div class="hero"><div><h1>资源工作台</h1>
+  <p class="secondary">{{ 'Cube ID' if g.external else identity[0] }} · {{ '全局管理员' if identity[1]=='admin' else ('节点管理员' if g.managed else '个人账户') }}</p>
+  </div><svg class="motif" viewBox="0 0 380 140" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><defs><g id="cell"><path d="M0 0 35 19 35 59 0 78 -35 59 -35 19Z" fill="currentColor" fill-opacity=".06"/><path d="M-35 19 0 38 35 19 M0 38V78"/></g></defs>
+<g opacity=".32"><use href="#cell" x="190" y="11"/><use href="#cell" x="260" y="11"/><use href="#cell" x="225" y="70"/><use href="#cell" x="155" y="70"/><use href="#cell" x="295" y="70"/><use href="#cell" x="330" y="11"/></g>
+<g opacity=".7"><use href="#cell" x="225" y="30"/><path d="M225 30 260 49 225 68 190 49Z" fill="currentColor" fill-opacity=".23"/></g>
+<path d="M155 30 105 57H0M295 30 344 3H380M120 89 72 115H30M330 89 370 111H380" opacity=".36"/><circle cx="105" cy="57" r="3.5" fill="currentColor"/><circle cx="72" cy="115" r="3.5" fill="currentColor"/></svg></div>
+  {% if not nodes %}
+  <section class="panel cluster-box">
+    <h2>暂无可查看的计算节点</h2>
+    {% if identity[1] == 'admin' %}
+    <p>请在计算节点管理中检查节点是否已添加并启用。</p>
+    {% elif g.external %}
+    <p>SSH 登录后，采集器会记录节点上的活动。个人报表只显示已确认归属并共享给你的记录。</p>
+    <p>请将计算节点、SSH 用户名和 UID 提供给 IAM 超级管理员，在「身份关联」中核对并关联该节点的用量记录。</p>
+    <a href="/">刷新工作台</a>
+    {% else %}
+    <p>如需查看个人用量，请将节点名称和该节点的 SSH 用户名发给台账管理员，确认节点已启用并关联到你的账号。</p>
+    <p class="secondary">关联完成后，刷新本页即可查看用量入口。</p>
+    {% endif %}
+  </section>
+  {% endif %}
+  <div class="nav-cards">
+    {% if nodes %}
+    <a data-icon="grid" href="/cluster"><strong>{{ '集群总览' if g.managed else '我的集群用量' }}</strong><span>按统一身份汇总 · 比较各节点的历史用量</span></a>
+    <a data-icon="report" href="/report/?node={{ nodes|first }}&amp;metric=cpu&amp;metric=ram&amp;query=1"><strong>{{ '资源台账' if g.managed else '我的用量' }}</strong><span>按节点、日期与统计粒度查询明细</span></a>
+    {% endif %}
+    {% if g.managed %}<a data-icon="monitor" href="/monitor/?node={{ g.managed|sort|first }}"><strong>实时监控</strong><span>资源占用、在线会话与采集状态</span></a>{% endif %}
+    {% if identity[1]=='admin' %}<a data-icon="settings" href="/settings"><strong>管理员设置</strong><span>节点、注册与独立账号权限</span></a>{% endif %}
+  </div>
+  {% if nodes %}<h2>可用节点</h2><div class="actions node-tabs">{% for k,v in nodes.items() %}<a href="/report/?node={{ k }}&amp;query=1&amp;metric=cpu&amp;metric=ram">{{ v }} · {{ '管理' if k in g.managed else '个人' }}</a>{% endfor %}</div>{% endif %}
+{% else %}
+  <section class="panel signin" aria-labelledby="signin-title">
+    <div class="signin-symbol" data-icon="cube"></div><h1 id="signin-title">登录 Cube Usage</h1>
+    {% if notice %}<p class="warning" role="alert">{{ notice }}</p>{% endif %}
+    {% if request.args.get('changed') == '1' %}<p class="notice">密码已更新，请重新登录。</p>{% endif %}
+    {% if request.args.get('registered') == '1' %}<p class="notice">注册成功。首次登录后请联系管理员分配资源记录。</p>{% endif %}
+    {% if config.CUBE_LOGIN %}<a class="cube-login" href="/auth/cube">使用 Cube ID 登录</a>{% endif %}
+    {% if config.CUBE_LOGIN %}<div class="or">或使用独立账户</div>{% endif %}
+    <form method="post" action="/auth/login" class="stack">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="next" value="{{ next_url }}">
+      <label>本地用户名<input name="username" autocomplete="username" required maxlength="64"></label>
+      <label>密码<input name="password" type="password" autocomplete="current-password" required maxlength="256"></label>
+      <button type="submit">本地登录</button>
+    </form>
+    {% if registration %}
+    <details class="cube-register"><summary>注册独立账户</summary>
+      
+      <form method="post" action="/auth/register" class="stack">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>用户名<input name="username" autocomplete="username" required minlength="3" maxlength="40" placeholder="小写字母开头，3–40 位"></label>
+        <label>密码<input name="password" type="password" autocomplete="new-password" required minlength="10" maxlength="256"></label>
+        <label>确认密码<input name="confirm" type="password" autocomplete="new-password" required minlength="10" maxlength="256"></label>
+        <button>注册</button>
+      </form>
+    </details>
+    {% endif %}
+  </section>
+{% endif %}
+{% endblock %}

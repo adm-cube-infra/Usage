@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}集群汇总{% endblock %}
+{% macro table(rows, detail) %}
+<div class="table-scroll"><table><thead><tr><th>{{ '节点' if detail else '排序' }}</th><th>计算账号</th><th>身份标识</th><th>{{ 'UID' if detail else '节点' }}</th>
+<th>CPU 核·小时</th><th>GPU 卡·小时</th><th>RAM 峰值 GiB</th><th>登录节点小时</th></tr></thead><tbody>
+{% for r in rows %}<tr><td>{{ nodes[r.node] if detail else loop.index }}</td><td>{{ r.name }}</td><td>{{ r.ref }}</td><td>{{ r.uid if detail else r.node }}</td>
+{% for key in ['cpu','gpu','ram','login'] %}<td>{{ r[key]|display }}</td>{% endfor %}</tr>
+{% else %}<tr><td colspan="8">{{ '已关联计算身份，该时间段暂无用量。' if nodes and not g.managed else '该时间段没有可显示的记录。' }}</td></tr>{% endfor %}
+</tbody></table></div>
+{% endmacro %}
+{% block body %}
+<div class="page-top"><h1>{{ '集群总览' if g.managed else '我的集群用量' }}</h1><p class="secondary">按身份归并 · {{ start }} 至 {{ end }}</p></div>
+<form class="panel actions cluster-box" method="get">
+<label>节点<select name="node"><option value="">所有可见节点</option>{% for key,label in nodes.items() %}<option value="{{ key }}" {% if selected==key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+<label>开始日期<input type="date" name="start" value="{{ start }}" required></label>
+<label>结束日期<input type="date" name="end" value="{{ end }}" required></label>
+<label>降序排列<select name="sort">{% for key,label in [('cpu','CPU 核小时'),('gpu','GPU 卡小时'),('ram','RAM 峰值'),('login','登录时长')] %}<option value="{{ key }}" {% if key==sort %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+<button>查询</button>
+{% if g.managed and (not selected or selected in g.managed) %}<button class="outline" formaction="/cluster/export/csv">导出管理范围 CSV</button>{% endif %}
+</form>
+<div class="node-grid">{% for node,label in nodes.items() if not selected or selected==node %}
+<section class="panel cluster-box"><h2>{{ label }} <small>{{ node }}</small></h2>
+<p>{% if node in status %}{{ status[node] }} · <a href="/monitor/?node={{ node }}">实时监控</a> · {% endif %}<a href="/report/?node={{ node }}&amp;start={{ start }}&amp;end={{ end }}&amp;metric=cpu&amp;metric=ram&amp;query=1">节点明细</a></p></section>{% endfor %}</div>
+<div data-modules="cluster"><section class="panel" data-pane="summary" data-label="跨节点汇总"><div class="section-header"><h2>跨节点汇总</h2><span>{{ totals|length }} 个身份</span></div>{{ table(totals,false) }}</section>
+<section class="panel" data-pane="compare" data-label="节点用量对照"><div class="section-header"><h2>节点用量对照</h2></div>{{ table(records,true) }}</section></div>
+<details><summary>统计口径</summary><p>同一 Cube ID 跨节点合并，未关联的账号分别统计。CPU 和 GPU 用量累加，RAM 取峰值。同一节点的登录时长去重，跨节点相加。</p></details>
+{% endblock %}

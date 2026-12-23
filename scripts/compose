@@ -1,0 +1,13 @@
+#!/bin/bash
+set -euo pipefail
+root=/opt/adm-accounting
+if [[ -r /etc/adm-accounting/web-release ]]; then
+    active=$(cat /etc/adm-accounting/web-release)
+    [[ $active =~ ^[a-zA-Z0-9_.-]+$ ]]
+    cd "$root/releases/$active"
+else
+    cd "$root/current"
+    active=$(cat RELEASE)
+fi
+export ADM_RELEASE=${ADM_RELEASE:-$active}
+exec docker compose --env-file /etc/adm-accounting/compose.env "$@"

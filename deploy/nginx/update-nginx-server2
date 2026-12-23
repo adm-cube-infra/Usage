@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+# Address, SNI, and managed certificate directory for each HTTPS origin.
+LOCAL_DIR=/etc/ssl/managed
+STATE_FILE=/var/lib/cert-sync/update-nginx.state
+NGINX_TARGETS=(
+    '127.0.0.1:443|dash2.internal.example.org|internal.example.org'
+)
+PROBE_TIMEOUT=10
+VERIFY_ATTEMPTS=10
+VERIFY_INTERVAL=2
+
+log() { printf '[update-nginx] %s\n' "$*" >&2; }
+die() { log "[update-nginx] $*"; exit 1; }
+(( EUID == 0 )) || die '请使用 root 运行。'
+exec 8>/run/lock/update-nginx.lock
+flock -x 8
+
+# 每次记录目标的期望与实际指纹，不用状态文件代替 TLS 检查。
+results=()
+write_state() (
+    local status="$1" dir tmp
+    dir=$(dirname -- "$STATE_FILE")
+    install -d -m 700 "$dir" || exit 1
+    tmp=$(mktemp "$dir/.update-nginx.XXXXXXXX") || exit 1
+    trap 'rm -f -- "$tmp"' EXIT
+    {
+        printf 'status=%s\nchecked_at=%s\n' "$status" "$(date -Is)"
+        if ((${#results[@]})); then printf '%s\n' "${results[@]}"; fi
+    } > "$tmp" || exit 1
+    chmod 600 "$tmp" || exit 1
+    mv -fT -- "$tmp" "$STATE_FILE"
+)
+finish() {
+    local status=$?
+    trap - EXIT
+    if ((status == 0)); then
+        write_state success || status=1
+    else
+        write_state failed || log '无法保存失败状态。'
+    fi
+    exit "$status"
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+if [[ -f "$STATE_FILE" ]] && grep -Eq '^status=(failed|running)$' "$STATE_FILE"; then
+    log '上次部署未成功完成，本轮重新检查。'
+fi
+write_state running || die '无法记录部署状态。'
+((${#NGINX_TARGETS[@]})) || die '请先配置 NGINX_TARGETS。'
+
+local_fingerprint() {
+    local fp
+    fp=$(openssl x509 -in "$1" -outform DER | openssl dgst -sha256 -r) || return 1
+    printf '%s\n' "${fp%% *}"
+}
+remote_fingerprint() {
+    local pem fp
+    pem=$(timeout "$PROBE_TIMEOUT" openssl s_client -connect "$1" -servername "$2" </dev/null 2>/dev/null) || return 1
+    fp=$(printf '%s\n' "$pem" | openssl x509 -outform DER 2>/dev/null | openssl dgst -sha256 -r) || return 1
+    printf '%s\n' "${fp%% *}"
+}
+
+# 返回 0: 全部一致；1: 至少一个不一致；2: 无法完成检测。
+check_targets() {
+    local target address hostname domain expected actual mismatch=0 error=0
+    results=()
+    for target in "${NGINX_TARGETS[@]}"; do
+        IFS='|' read -r address hostname domain <<< "$target"
+        if [[ -z "$address" || -z "$hostname" || -z "$domain" ]]; then
+            log "目标配置无效：$target"
+            error=1
+            continue
+        fi
+        if ! expected=$(local_fingerprint "$LOCAL_DIR/$domain/current/fullchain.pem"); then
+            log "无法读取 $domain 的 current 证书。"
+            results+=("$hostname expected=unavailable actual=unchecked")
+            error=1
+            continue
+        fi
+        if ! actual=$(remote_fingerprint "$address" "$hostname"); then
+            log "无法检测 $hostname ($address)。"
+            results+=("$hostname expected=$expected actual=unavailable")
+            error=1
+            continue
+        fi
+        results+=("$hostname expected=$expected actual=$actual")
+        if [[ "$expected" == "$actual" ]]; then
+            log "$hostname 证书一致。"
+        else
+            log "$hostname 证书不一致。"
+            mismatch=1
+        fi
+    done
+    if ((error)); then return 2; fi
+    return "$mismatch"
+}
+
+if check_targets; then
+    log '全部证书已生效，无需 reload。'
+    exit 0
+else
+    status=$?
+    ((status == 1)) || die '检测未完成，不执行 reload。下次重试。'
+fi
+
+nginx -t
+systemctl reload nginx
+
+for ((i=1; i<=VERIFY_ATTEMPTS; i++)); do
+    if check_targets; then
+        log 'Reload 后全部证书指纹验证通过。'
+        exit 0
+    fi
+    if ((i < VERIFY_ATTEMPTS)); then sleep "$VERIFY_INTERVAL"; fi
+done
+die 'Reload 后证书未全部生效，下次重试。'

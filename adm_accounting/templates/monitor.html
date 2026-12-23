@@ -1,0 +1,73 @@
+{% extends 'base.html' %}
+{% block css %}/monitor/assets/style.css{% endblock %}
+{% block title %}实时监控{% endblock %}
+{% block head %}
+  <script defer src="/monitor/assets/vendor/chart.umd.min.js"></script>
+  <script defer src="/monitor/assets/monitor.js"></script>
+  <script defer src="/monitor/assets/table-sort.js"></script>
+{% endblock %}
+{% block body %}
+<nav class="actions node-tabs" aria-label="计算节点">{% for k,v in g.nodes.items() %}<a href="/monitor/?node={{ k }}" {% if k==g.node %}aria-current="page"{% endif %}>{{ v }}</a>{% endfor %}</nav>
+<div class="page-top"><h1>实时监控</h1><p id="snapshot-time" class="secondary" role="status">等待采集器数据</p></div>
+<div id="live-warning" class="warning" role="status" hidden></div>
+<div class="stats">
+  <div class="panel stat"><span>整机 CPU</span><strong id="host-cpu">N/A</strong></div>
+  <div class="panel stat"><span>整机 RAM</span><strong id="host-ram">N/A</strong></div>
+  <div class="panel stat"><span>整机 Swap</span><strong id="host-swap">N/A</strong></div>
+  <div class="panel stat"><span>整机 GPU</span><strong id="host-gpu">N/A</strong></div>
+  <div class="panel stat"><span>整机显存</span><strong id="host-vram">N/A</strong></div>
+  <div class="panel stat"><span>在线用户</span><strong id="online-count">N/A</strong></div>
+  <div class="panel stat"><span>数据库 / 队列</span><strong id="db-state">N/A</strong><small id="spool-state" hidden></small></div>
+</div>
+<div data-modules="monitor"><section data-pane="users" data-label="用户资源" class="panel results">
+  <div class="section-header">
+    <h2>用户资源</h2>
+    <details class="live-user-filter" id="live-user-filter" data-default-excluded-users='{{ default_excluded_users|tojson }}'>
+      <summary>用户筛选 <span class="secondary" id="live-user-count"></span></summary>
+      <fieldset class="choices live-user-options" aria-label="用户筛选">
+        <div class="actions choice-actions">
+          <button type="button" class="outline" data-user-filter="default">恢复默认</button>
+          <button type="button" class="outline" data-user-filter="all">全选</button>
+          <button type="button" class="outline" data-user-filter="custom">清空</button>
+        </div>
+        <div class="choice-list" id="live-user-options"></div>
+      </fieldset>
+    </details>
+  </div>
+  <div class="table-scroll" tabindex="0"><table><thead><tr><th>用户</th><th>UID</th><th>登录状态</th><th>CPU 使用核心数</th><th>RAM GiB</th><th>cron RAM 估算 GiB</th><th>GPU 使用关系</th><th>采集说明</th></tr></thead><tbody id="users"></tbody></table></div>
+</section>
+<section data-pane="gpu" data-label="GPU 与进程" class="panel results">
+  <div class="section-header"><h2>GPU 设备与进程</h2></div>
+  <div class="table-scroll" tabindex="0"><table><thead><tr><th>设备</th><th>PCI</th><th>整卡 GPU %</th><th>整卡显存 GiB</th><th>驱动和设备预留显存 GiB</th><th>未归属显存 GiB</th><th>进程利用率能力</th></tr></thead><tbody id="devices"></tbody></table></div>
+  <details class="inset"><summary>GPU 进程</summary>
+    <div class="table-scroll" tabindex="0"><table><thead><tr><th>GPU</th><th>PID</th><th>用户</th><th>VRAM GiB</th><th>SM 实测 %</th><th>驱动样本时间</th></tr></thead><tbody id="processes"></tbody></table></div>
+  </details>
+</section>
+<section data-pane="trend" data-label="历史趋势" class="panel chart-panel">
+  <div class="section-header"><h2>历史趋势</h2><span class="secondary">{{ zone }} · 基础桶汇总</span></div>
+  <form id="trend-form" class="trend-controls inset">
+    <label>指标<select name="metric">
+      <option value="cpu">CPU 利用率</option><option value="ram">内存 GiB</option>
+      <option value="ram_legacy">用户 RAM 旧口径 GiB</option>
+      <option value="cron_ram">用户 cron RAM 估算 GiB</option>
+      <option value="device_busy">整卡 GPU 利用率</option><option value="vram">显存 GiB</option>
+      <option value="sm">用户 GPU SM 实测利用率</option><option value="exclusive">用户 GPU 独占推断利用率</option>
+    </select></label>
+    <label>用户<select name="user" id="trend-user"><option value="">整机 / 整卡</option></select></label>
+    <label>设备<select name="device" id="trend-device"><option value="">请选择</option></select></label>
+    <div class="trend-period">
+      <label>时间范围<select name="hours">
+        <option value="1">最近 1 小时</option><option value="6" selected>最近 6 小时</option>
+        <option value="24">最近 24 小时</option><option value="72">最近 3 天</option><option value="168">最近 7 天</option>
+      </select></label>
+      <button type="submit">刷新趋势</button>
+    </div>
+  </form>
+  <p id="trend-status" class="secondary inset" role="status"></p>
+  <div class="chart-wrap"><canvas id="history-chart" aria-label="所选指标的历史时间序列" role="img"></canvas></div>
+</section>
+<section data-pane="health" data-label="采集健康" class="panel results">
+  <div class="section-header"><h2>采集健康状态</h2></div>
+  <div class="table-scroll" tabindex="0"><table><thead><tr><th>Provider</th><th>近期状态</th><th>采样周期</th><th>最近耗时</th><th>最近采样</th></tr></thead><tbody id="health"></tbody></table></div>
+</section></div>
+{% endblock %}

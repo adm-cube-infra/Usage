@@ -1,0 +1,10 @@
+**
+!adm_accounting/
+!adm_accounting/**
+!requirements-web.txt
+**/__pycache__
+!requirements-constraints.txt
+!deploy/
+!deploy/wheels/
+!deploy/wheels/**
+!deploy/wheels.sha256

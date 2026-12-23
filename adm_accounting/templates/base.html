@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}资源管理{% endblock %} · {{ config.HOST_LABEL }}</title>
+  <script src="/assets/ui.js"></script>
+  <link rel="stylesheet" href="{% block css %}/assets/style.css{% endblock %}">
+  {% if account_menu %}<script defer src="/assets/account-menu.js"></script>{% endif %}
+  {% block head %}{% endblock %}
+</head>
+<body>
+  <header class="site-header">
+    <div class="site-header-inner">
+      <a class="brand" data-icon="cube" href="/">Cube Usage <span>{{ config.HOST_LABEL }}</span></a>
+      {% if account_menu %}
+      {% set settings = request.path == '/settings' %}
+      {% set available = (nodes|selectattr('2')|map(attribute='0')|list) if settings else (g.nodes or nodes) %}
+      {% set managed = available if settings else (g.managed or []) %}
+      {% set global_admin = settings or g.get('usage_global_admin', (g.principal or identity)[1]=='admin') %}
+      {% set current = g.node or request.args.get('node') or (available|first) %}
+      <nav class="top-nav" aria-label="工作台">
+        <a href="/" {% if request.path=='/' %}aria-current="page"{% endif %}>工作台</a>
+        {% if available %}
+        <a href="/cluster" {% if request.path=='/cluster' %}aria-current="page"{% endif %}>集群汇总</a>
+        <a href="/report/?node={{ current }}&amp;metric=cpu&amp;metric=ram&amp;query=1" {% if request.path=='/report/' %}aria-current="page"{% endif %}>{{ '资源台账' if managed else '我的用量' }}</a>
+        {% endif %}
+        {% if managed %}<a href="/monitor/?node={{ current if current in managed else managed|sort|first }}" {% if request.path=='/monitor/' %}aria-current="page"{% endif %}>实时监控</a>{% endif %}
+        {% if global_admin %}<a href="/settings" {% if settings %}aria-current="page"{% endif %}>管理员设置</a>{% endif %}
+      </nav>
+      {% endif %}
+      <div class="site-header-actions">
+        <div class="themes" role="group" aria-label="外观"></div>
+        {% if account_menu %}
+        <details class="account-menu">
+          <summary aria-label="账户菜单"><span class="account-icon" aria-hidden="true"></span></summary>
+          <div class="account-menu-panel">
+            {% if not g.external %}<a href="/auth/password">修改密码</a>{% endif %}
+            <form method="post" action="/auth/logout">
+              <input type="hidden" name="csrf">
+              <button type="submit">退出登录</button>
+              <p class="account-menu-error" role="alert" hidden>退出失败，请重试。</p>
+            </form>
+          </div>
+        </details>
+        {% endif %}
+      </div>
+    </div>
+  </header>
+  <main class="{% block mainclass %}container{% endblock %}">{% block body %}{% endblock %}</main>
+<div class="site-foot" role="contentinfo"><span data-icon="cube">ADM Cube</span><span>Cube Usage · 计算资源台账</span></div>
+</body>
+</html>

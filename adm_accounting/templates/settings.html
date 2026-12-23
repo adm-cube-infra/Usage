@@ -1,0 +1,71 @@
+{% extends 'base.html' %}
+{% block title %}管理员设置{% endblock %}
+{% block body %}
+<div class="cube-settings">
+<h1>管理员设置</h1>
+{% if request.args.get('saved') %}<p class="notice" role="status">已保存设置。</p>{% endif %}
+<div data-modules="settings">
+<section data-pane="sync" data-label="权限同步" class="panel" aria-labelledby="sync-title">
+  <h2 id="sync-title">Cube ID 权限同步</h2>
+  {% if sync %}
+  <p>管理节点 · {{ {'ok':'角色同步成功','pending':'正在同步','failed':'角色同步失败，等待重试'}.get(sync.roles,'未知') }}</p>
+  <div class="table-scroll"><table>
+    <thead><tr><th>计算节点</th><th>推送连接</th><th>权限复核</th><th>上次成功回执（UTC）</th></tr></thead>
+    <tbody>{% for n, revision, online, result, last in sync.rows %}
+    <tr><td>{{ n }} · v{{ revision }}</td><td>{{ '在线' if online else '离线' }}</td><td>{{ result }}</td><td>{{ last }}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  
+  {% else %}<p class="warning">暂时无法获取同步状态，请检查管理节点的 cube-push 服务。</p>{% endif %}
+</section>
+<section data-pane="registration" data-label="独立注册">
+<h2>独立账户注册</h2>
+<form class="panel actions" method="post">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="action" value="registration">
+<label class="check"><input type="checkbox" name="open" value="1" {% if registration %}checked{% endif %}>允许注册独立账户</label>
+<button>保存注册设置</button>
+</form>
+</section><section data-pane="nodes" data-label="计算节点">
+<h2>计算节点</h2>
+<p class="secondary">新节点配置采集后再启用。停用会暂停入库，保留历史数据。</p>
+{% for node,label,enabled,version in nodes %}
+<form class="panel actions" method="post">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="node">
+<input type="hidden" name="node" value="{{ node }}"><input type="hidden" name="version" value="{{ version }}">
+<strong>{{ node }}</strong><label>显示名称<input name="label" value="{{ label }}" required maxlength="80"></label>
+<label class="check"><input type="checkbox" name="enabled" value="1" {% if enabled %}checked{% endif %}>启用</label><button>保存节点</button>
+</form>{% endfor %}
+<form class="panel actions" method="post">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="node">
+<label>节点标识<input name="node" required pattern="[a-z][a-z0-9]{0,15}" placeholder="c3"></label>
+<label>显示名称<input name="label" required maxlength="80"></label><button>登记节点</button></form>
+</section><section data-pane="accounts" data-label="账户授权">
+<h2>账户与计算记录</h2>
+<p class="secondary">保存授权后，该账号需重新登录 Usage。</p>
+{% for name,role,issuer,label,enabled,generation in accounts %}
+<details class="panel">
+<summary>{{ label or name }} · {{ 'Cube ID' if issuer else ('本地管理员' if role=='admin' else '独立账户') }} · {{ '启用' if enabled else '已停用' }}</summary>
+
+{% if issuer %}<p>身份关联由 IAM 超级管理员维护。</p>
+{% elif name in ['admin', identity[0]] %}<p>应急管理员及当前账户不可在此修改。</p>
+{% else %}
+<form class="stack" method="post">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="account" value="{{ name }}">
+<input type="hidden" name="generation" value="{{ generation }}">
+<input type="hidden" name="action" value="account">
+<label class="check"><input type="checkbox" name="enabled" value="1" {% if enabled %}checked{% endif %}>允许访问集群台账</label>
+{% if not issuer %}<label>角色<select name="role"><option value="user">普通账户</option><option value="admin" {% if role=='admin' %}selected{% endif %}>管理员</option></select></label>{% endif %}
+<fieldset><legend>允许查询的记录</legend>
+{% for key,(uid,login,state,first,last) in users.items() %}
+<label class="check"><input type="checkbox" name="identity" value="{{ key }}" {% if (name,key) in grants %}checked{% endif %}>{{ key.split(":")[0] }} · {{ login }} · UID {{ uid }} · {{ key.split(":")[1][:8] }} · {{ state }}</label>
+{% endfor %}
+</fieldset>
+<div><button>保存账户设置</button></div>
+</form>
+{% endif %}</details>
+{% endfor %}
+</section></div>
+</div>
+{% endblock %}
