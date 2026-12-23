@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}资源管理{% endblock %} · {{ config.HOST_LABEL }}</title>
+  <link rel="stylesheet" href="{% block css %}/assets/style.css{% endblock %}">
+  {% if account_menu %}<script defer src="/assets/account-menu.js"></script>{% endif %}
+  {% block head %}{% endblock %}
+</head>
+<body>
+  <header class="site-header">
+    <div class="site-header-inner">
+      <a class="brand" href="/">ADM Cube <span>{{ config.HOST_LABEL }}</span></a>
+      <div class="site-header-actions">
+        {% block nav %}{% endblock %}
+        {% if account_menu %}
+        <details class="account-menu">
+          <summary aria-label="账户菜单"><span class="account-icon" aria-hidden="true"></span></summary>
+          <div class="account-menu-panel">
+            <a href="/auth/password">修改密码</a>
+            <form method="post" action="/auth/logout">
+              <input type="hidden" name="csrf">
+              <button type="submit">退出登录</button>
+              <p class="account-menu-error" role="alert" hidden>退出失败，请重试。</p>
+            </form>
+          </div>
+        </details>
+        {% endif %}
+      </div>
+    </div>
+  </header>
+  <main class="{% block mainclass %}container{% endblock %}">{% block body %}{% endblock %}</main>
+</body>
+</html>

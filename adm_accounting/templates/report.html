@@ -1,0 +1,145 @@
+{% extends 'base.html' %}
+{% block css %}/report/assets/style.css{% endblock %}
+{% block title %}资源台账{% endblock %}
+{% block nav %}<nav><a href="/report/" aria-current="page">资源台账</a><a href="/monitor/">实时监控</a></nav>{% endblock %}
+{% block head %}
+  <link rel="stylesheet" href="/report/assets/vendor/flatpickr.min.css">
+  <script defer src="/report/assets/vendor/flatpickr.min.js"></script>
+  <script defer src="/report/assets/vendor/flatpickr.zh.js"></script>
+  <script defer src="/report/assets/report.js"></script>
+  <script defer src="/report/assets/table-sort.js"></script>
+{% endblock %}
+{% macro selection_actions(label) %}
+<div class="actions choice-actions">
+  <button type="button" class="outline" data-check-all="true" aria-label="全选{{ label }}">全选</button>
+  <button type="button" class="outline" data-check-all="false" aria-label="清空{{ label }}">清空</button>
+</div>
+{% endmacro %}
+{% block body %}
+<div class="page-top">
+  <h1>资源台账</h1><span class="secondary">{{ f.zone }} · ISO 周从周一开始</span>
+</div>
+<form class="panel filters" method="get">
+  <input type="hidden" name="selection_submitted" value="1">
+  <div class="filter-grid report-range">
+    <label>开始日期<input type="date" name="start" value="{{ start_date }}" required></label>
+    <label>开始时间<input type="time" name="start_time" value="{{ f.start_time }}" step="1" aria-describedby="range-note"></label>
+    <label>结束日期<input type="date" name="end" value="{{ end_date }}" required></label>
+    <label>结束时间<input type="time" name="end_time" value="{{ f.end_time }}" step="1" aria-describedby="range-note"></label>
+    <label>统计粒度<select name="grain">
+    {% for key, text in granularities.items() %}<option value="{{ key }}" {% if key == f.granularity %}selected{% endif %}>{{ text }}</option>{% endfor %}
+    </select></label>
+    <label>报表<select name="scope">
+    {% for key, text in scopes.items() %}<option value="{{ key }}" {% if key in gpu_scopes %}data-gpu-scope{% endif %} {% if key == f.scope %}selected{% endif %}>{{ text }}</option>{% endfor %}
+    </select></label>
+  </div>
+  <p class="secondary" id="range-note">时间留空时从开始日期零点统计到结束日期当天结束。</p>
+  <div class="report-schedule" role="group" aria-label="手动日期与时间筛选">
+    <label class="check"><input type="checkbox" name="workdays" value="1" {% if f.workdays %}checked{% endif %}>只统计工作日（周一至周五）</label>
+    <label class="check"><input type="checkbox" name="workhours" value="1" {% if f.workhours %}checked{% endif %}>只统计工作时间（8时～18时）</label>
+  </div>
+  <fieldset class="report-presets" data-zone="{{ f.zone }}">
+    <legend>快速预设</legend>
+    <div class="report-preset-controls">
+      <div class="actions report-preset-buttons">
+        <button type="button" class="outline" data-days="1">近一天</button>
+        <button type="button" class="outline" data-days="7">近一周</button>
+        <button type="button" class="outline" data-months="1">近一月</button>
+        <button type="button" class="outline" data-months="6">近半年</button>
+        <button type="button" class="outline" data-months="12">近一年</button>
+      </div>
+      <div class="report-schedule" role="group" aria-label="预设日期与时间筛选">
+        <label class="check"><input type="checkbox" name="preset_workdays" value="1" {% if request.args.get('preset_workdays') == '1' %}checked{% endif %}>只统计工作日（周一至周五）</label>
+        <label class="check"><input type="checkbox" name="preset_workhours" value="1" {% if request.args.get('preset_workhours') == '1' %}checked{% endif %}>只统计工作时间（8时～18时）</label>
+      </div>
+    </div>
+  </fieldset>
+  <details open>
+    <summary>台账设置</summary>
+    <div class="filter-grid detailed">
+      <fieldset class="choices">
+        <legend>用户</legend>
+        {% if users %}{{ selection_actions('用户') }}{% endif %}
+        <div class="choice-list">
+        {% for uid, (linux_uid, name, state, first, last) in users.items() %}
+          <label class="check"><input type="checkbox" name="user" value="{{ uid }}" {% if uid in f.users or (f.default_users and linux_uid != 0 and name not in default_excluded_users) %}checked{% endif %}><span>{{ name }}&nbsp;·&nbsp;{{ linux_uid }}{{ '（待核对）' if state == 'review' else '（已移除）' if state == 'removed' else '' }}</span></label>
+        {% else %}<p class="secondary">暂无已采集的用户。</p>{% endfor %}
+        </div>
+      </fieldset>
+      <fieldset class="choices">
+        <legend>指标</legend>
+        {{ selection_actions('指标') }}
+        <div class="choice-list">
+        {% for key, label in metrics.items() %}<label class="check"><input type="checkbox" name="metric" value="{{ key }}" {% if key in f.metrics or (not f.selection_submitted and not f.metrics) %}checked{% endif %} {% if key in gpu_metrics %}data-gpu-metric{% endif %}>{{ label }}</label>{% endfor %}
+        </div>
+      </fieldset>
+      <fieldset class="choices" data-report-devices {% if not f.show_devices %}hidden disabled{% endif %}>
+        <legend>GPU 设备</legend>
+        {% if devices %}{{ selection_actions('设备') }}{% endif %}
+        {% set default_devices = not f.devices and (not f.selection_submitted or not f.show_devices) %}
+        <div class="choice-list">
+        {% for did, (vendor, model, pci, first, last, gpu_index) in devices.items() %}
+          <label class="check"><input type="checkbox" name="device" value="{{ did }}" {% if did in f.devices or default_devices %}checked{% endif %}><span>GPU&nbsp;{{ gpu_index|display }}&nbsp;·&nbsp;{{ model }}</span></label>
+        {% else %}<p class="secondary">暂无已采集的设备。</p>{% endfor %}
+        </div>
+      </fieldset>
+    </div>
+  </details>
+  <div class="actions">
+    <button type="submit" name="query" value="1" formaction="/report/">查询台账</button>
+    <button type="submit" class="outline" formaction="/report/export/xlsx">导出 XLSX</button>
+    <button type="submit" class="outline" formaction="/report/export/csv">导出 CSV</button>
+  </div>
+</form>
+{% if queried %}
+<section class="panel results" id="report-results">
+  <div class="section-header">
+    <h2>{{ scopes[f.scope] }}</h2>
+    <div class="actions">
+      <span class="secondary">第 {{ f.page }} 页 · {{ row_count }} 行</span>
+      {% if row_count %}
+      <button type="button" class="outline" id="copy-report">复制当前页</button>
+      <span class="secondary" id="copy-report-status" role="status"></span>
+      {% endif %}
+    </div>
+  </div>
+  {% for period, rows in sections %}
+  <div class="report-period">
+    {% if period %}<h3>{{ period }}</h3>{% endif %}
+    <div class="table-scroll" tabindex="0">
+      <table>
+        <thead><tr>{% for name in headers %}<th scope="col">{{ name }}</th>{% endfor %}</tr></thead>
+        <tbody>{% for row in rows %}<tr>{% for value in row %}<td{% if value is none %} class="na"{% elif value is number %} data-sort-value="{{ value }}"{% endif %}>{{ value|display }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+      </table>
+    </div>
+  </div>
+  {% else %}<p class="empty">{% if f.missing_required_selection %}
+    {{ '请选择用户。' if not f.users else '请选择 GPU 设备。' }}
+  {% else %}当前范围暂无记录。{% endif %}</p>{% endfor %}
+  {% if row_count or f.page > 1 %}
+  <form method="get" class="actions pagination">
+    {% for key, values in request.args.lists() if key not in ('page', 'page_size') %}{% for value in values %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}{% endfor %}
+    <label>每页条数
+      <select name="page_size" id="report-page-size">
+        {% for size in page_sizes %}<option value="{{ size }}" {% if size == f.page_size %}selected{% endif %}>{{ size }}</option>{% endfor %}
+      </select>
+    </label>
+    <div class="actions page-links" role="navigation" aria-label="台账页码">
+      {% if f.page > 1 %}<button class="outline" name="page" value="{{ f.page-1 }}">上一页</button>{% endif %}
+      {% for page in pages %}
+        {% if page is none %}<span aria-hidden="true">…</span>
+        {% elif page == f.page %}<span aria-current="page">{{ page }}</span>
+        {% else %}<button class="outline" name="page" value="{{ page }}" aria-label="第 {{ page }} 页">{{ page }}</button>
+        {% endif %}
+      {% endfor %}
+      {% if more %}<button class="outline" name="page" value="{{ f.page+1 }}">下一页</button>{% endif %}
+    </div>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+<details class="panel definitions">
+  <summary>指标口径与缺失说明</summary>
+  {% for detail in definitions %}<p>{{ detail }}</p>{% endfor %}
+</details>
+{% endblock %}

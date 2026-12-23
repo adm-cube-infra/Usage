@@ -1,0 +1,16 @@
+.DS_Store
+id_ed25519*
+*.pem
+*.key
+.env
+.env.*
+secrets/
+*.sqlite*
+*.sql.gz
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+build/
+deploy/wheels/*.whl
+adm-accounting.bundle

@@ -1,0 +1,25 @@
+{% extends 'base.html' %}
+{% block title %}服务器资源管理{% endblock %}
+{% block mainclass %}container portal{% endblock %}
+{% block body %}
+{% if identity %}
+  <h1>服务器资源管理</h1>
+  <div class="nav-cards">
+    <a href="/report/"><strong>资源台账</strong><span>按用户和时间查询、预览并导出</span></a>
+    <a href="/monitor/"><strong>实时监控</strong><span>查看资源占用、在线会话和采集状态</span></a>
+  </div>
+{% else %}
+  <section class="panel signin" aria-labelledby="signin-title">
+    <h1 id="signin-title">登录服务器门户</h1>
+    {% if notice %}<p class="warning" role="alert">{{ notice }}</p>{% endif %}
+    {% if request.args.get('changed') == '1' %}<p class="notice" role="status">密码已更新，请重新登录。</p>{% endif %}
+    <form method="post" action="/auth/login" class="stack">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="next" value="{{ next_url }}">
+      <label>用户名<input name="username" autocomplete="username" required maxlength="64"></label>
+      <label>密码<input name="password" type="password" autocomplete="current-password" required maxlength="256"></label>
+      <button type="submit">登录</button>
+    </form>
+  </section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,33 @@
+[Unit]
+Description=ADM resource accounting collector
+After=network-online.target docker.service systemd-logind.service
+Wants=network-online.target
+ConditionPathExists=/etc/adm-accounting/collector.toml
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/adm-accounting/current
+EnvironmentFile=/etc/adm-accounting/collector.env
+Environment=PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+ExecStart=/opt/adm-accounting/current/.venv/bin/python -m adm_accounting.collector
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=25
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ReadWritePaths=/var/lib/adm-accounting
+RestrictSUIDSGID=yes
+LockPersonality=yes
+Nice=8
+MemoryMax=256M
+CPUQuota=45%
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

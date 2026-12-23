@@ -1,0 +1,24 @@
+# Intervals in seconds. The aggregation interval must divide one hour.
+interval = 1.0
+bucket_seconds = 60
+spool_mib = 256
+live_gid = 10001
+# Default selection is root plus regular accounts. A nonempty include is an explicit allowlist.
+include = []
+exclude = []
+# Map a renamed account to the previous login name only after confirming continuity.
+[renames]
+# "new-name" = "old-name"
+# Increment a UID epoch when reassigning a UID with the same account signature.
+[uid_epochs]
+# "1005" = "2"
+[providers.cpu]
+[providers.ram]
+[providers.cron_ram]
+interval = 10.0
+[providers.nvidia]
+timeout = 2.0
+[providers.metax]
+timeout = 2.0
+[providers.login]
+interval = 1.0
