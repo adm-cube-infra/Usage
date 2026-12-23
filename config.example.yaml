@@ -8,6 +8,7 @@ web:
   project: cube-usage
   label: ADM Cube
   host: ""  # 默认使用 usage + host_suffix + internal_domain
+  external_host: ""
   port: 14885
   timezone: Asia/Shanghai
   session_hours: 12

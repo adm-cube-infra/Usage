@@ -169,6 +169,7 @@ def aggregate(details):
             row["owner"],
             dict(
                 names=set(),
+                uids=set(),
                 nodes=set(),
                 cpu=None,
                 gpu=None,
@@ -179,6 +180,7 @@ def aggregate(details):
         )
         total["nodes"].add(node)
         total["names"].update(row["names"])
+        total["uids"].update(row["uids"])
         for key in ("cpu", "gpu", "login"):
             if row[key] is not None:
                 total[key] = (total[key] or 0) + row[key]

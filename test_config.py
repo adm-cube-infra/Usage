@@ -40,6 +40,14 @@ class ConfigTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode == 0, success, result.stderr)
 
+    def test_authentication_host(self):
+        self.data["site"]["host_suffix"] = "-val9"
+        self.data["cube"]["issuer_slug"] = "usage7ab1"
+        self.render()
+        text = (self.target / "compose.cube.yaml").read_text()
+        self.assertIn("CUBE_ISSUER", text)
+        self.assertIn("https://id-val9.campus.example.net/application/o/usage7ab1/", text)
+
     def test_invalid(self):
         self.render(False, "site: {}\n")
         self.render(False, "typo: true\n")

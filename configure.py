@@ -120,6 +120,7 @@ def generate(cfg):
         CUBE_HOST_SUFFIX=suffix,
     )
     names = {
+        **{f"dash{i}.internal.example.org": f"dash{i}{suffix}.{internal}" for i in (1, 2)},
         "-test.internal.example.org": suffix + "." + internal,
         "-test.external.example.org": suffix + "." + external,
         "internal.example.org": internal,
@@ -216,6 +217,7 @@ def generate(cfg):
     edit(
         "compose.cube.yaml",
         {
+            f"CUBE_ISSUER: https://{addr}": f"CUBE_ISSUER: https://id{suffix}.{internal}",
             "CUBE_CLIENT: usage": 'CUBE_CLIENT: "' + word(cube["client"]) + '"',
             "/application/o/usage/": "/application/o/"
             + word(cube["issuer_slug"])
@@ -227,6 +229,9 @@ def generate(cfg):
     if cube["enabled"]:
         if cube["slo_token_file"]:
             env["CUBE_SLO_TOKEN"] = secret(cube["slo_token_file"])
+        env["CUBE_INTERNAL_HOST"] = values["ADM_HOST"]
+        env["CUBE_EXTERNAL_HOST"] = domain(w["external_host"] or "usage" + suffix + "." + external)
+        check(env["CUBE_INTERNAL_HOST"] != env["CUBE_EXTERNAL_HOST"],"distinct browser entries")
         envfile("variables.env", env)
         for key, out in [
             ("oidc_secret_file", "oidc"),
@@ -235,7 +240,7 @@ def generate(cfg):
             if cube[key]:
                 write("secrets/" + out, secret(cube[key]))
     for f in (OUT / "deploy/nginx").glob("*.internal.example.org.conf"):
-        f.rename(f.with_name(f.name.replace("internal.example.org", internal)))
+        f.rename(f.with_name(f.name.replace(".internal.example.org", suffix + "." + internal)))
     check(re.fullmatch("[a-z][a-z0-9]{0,15}", collector["node"]), "node")
     envfile(
         "collector.env",

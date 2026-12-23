@@ -47,6 +47,8 @@ python3 -m unittest test_config
 
 ### 台账部署
 
+每个 Usage 实例在 Portal 独立登记。将接入配置中的 `client_id` 同时填入 `cube.client` 和 `cube.issuer_slug`，分别保存客户端密钥和 `summary_token`。内网反向代理应允许门户通过 HTTPS 访问 `/internal/personal-usage`，公网关闭该路径。独立安装脚本可通过 `ADM_CHECK_SITES` 指定要额外检查的站点，多个域名用空格分隔。
+
 在生成目录中用 `docker compose config --quiet` 检查 Compose 合并结果。配置使用 `.env` 和 `variables.env`。启用 Cube ID 时会自动加载 `compose.cube.yaml`。将生成的 `secrets/oidc` 和 `secrets/iam-summary` 安装到 `web.etc/secrets/`。空路径表示目标端已提供该凭据。数据库、CSRF 和各角色随机凭据仍由初始化脚本创建。
 
 采集端使用 `collector.env` 和 `deploy/collector.toml`。通过 SSH 转发时，`collector.local_port` 是本机端口，`database.port` 是管理节点的转发目标。保留现有数据卷时，请使用原来的项目名和数据库路径。旧双机独立部署的辅助脚本仅用于历史安装，不参与集中式 Compose 启动。

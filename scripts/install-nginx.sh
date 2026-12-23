@@ -41,8 +41,9 @@ done
 was_active=$(systemctl is-active nginx || true)
 was_enabled=$(systemctl is-enabled nginx || true)
 printf 'active=%s\nenabled=%s\n' "$was_active" "$was_enabled" > "$backup/nginx-state.before"
-if [[ $node == 1 ]]; then
-    for host in overleaf.internal.example.org overleaf-et.example.org overleaf-zt.example.org; do
+if [[ -n ${ADM_CHECK_SITES:-} ]]; then
+    read -ra hosts <<<"$ADM_CHECK_SITES"
+    for host in "${hosts[@]}"; do
         printf '%s ' "$host"
         curl -sS --resolve "$host:443:127.0.0.1" --max-time 12 -o /dev/null -w '%{http_code}\n' "https://$host/"
     done > "$backup/other-sites.before"
@@ -96,8 +97,9 @@ if [[ $healthy != 1 ]]; then
     exit 1
 fi
 test "$(curl -sS --resolve "$domain:80:127.0.0.1" --max-time 10 -o /dev/null -w '%{http_code}|%{redirect_url}' "http://$domain/report/")" = "308|https://$domain/report/"
-if [[ $node == 1 ]]; then
-    for host in overleaf.internal.example.org overleaf-et.example.org overleaf-zt.example.org; do
+if [[ -n ${ADM_CHECK_SITES:-} ]]; then
+    read -ra hosts <<<"$ADM_CHECK_SITES"
+    for host in "${hosts[@]}"; do
         printf '%s ' "$host"
         curl -sS --resolve "$host:443:127.0.0.1" --max-time 12 -o /dev/null -w '%{http_code}\n' "https://$host/"
     done > "$backup/other-sites.after"

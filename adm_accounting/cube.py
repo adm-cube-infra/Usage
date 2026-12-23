@@ -19,7 +19,16 @@ from . import auth
 
 ISSUER = os.environ.get("CUBE_ISSUER", "")
 HOST_SUFFIX = os.environ.get("CUBE_HOST_SUFFIX","")
-BROWSER_SSO = {"usage"+HOST_SUFFIX+"."+domain:"https://id"+HOST_SUFFIX+"."+domain for key in ("CUBE_INTERNAL_DOMAIN","CUBE_EXTERNAL_DOMAIN") if (domain:=os.environ.get(key))}
+BROWSER_SSO = {}
+PUBLIC_HOST = None
+for side in ("INTERNAL", "EXTERNAL"):
+    domain = os.environ.get(f"CUBE_{side}_DOMAIN")
+    if domain:
+        host = os.environ.get(f"CUBE_{side}_HOST") or "usage" + HOST_SUFFIX + "." + domain
+        BROWSER_SSO[host] = "https://id" + HOST_SUFFIX + "." + domain
+        if side == "EXTERNAL":
+            PUBLIC_HOST = host
+
 REGEX = re.compile(r"[a-z][a-z0-9_.-]{2,39}")
 
 
@@ -65,8 +74,7 @@ def external_role(issuer, subject):
         return None
     conn = StatusConnection("localhost")
     try:
-        domain = os.environ.get("CUBE_EXTERNAL_DOMAIN")
-        public = domain and request.host == "usage"+HOST_SUFFIX+"." + domain
+        public = PUBLIC_HOST and request.host == PUBLIC_HOST
         conn.request("GET", ("/usage/external/" if public else "/usage/") + subject)
         response = conn.getresponse()
         g.managed = set(

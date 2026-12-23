@@ -74,6 +74,7 @@ class ClusterGpuTest(unittest.TestCase):
             self.assertEqual([r["gpu"] for _, r in rows], [hour, 2 * hour])
             (combined,) = cluster.aggregate(rows)
             self.assertEqual(combined["names"], {"helium", "neon"})
+            self.assertEqual(combined["uids"], {"5001", "10002"})
             self.assertEqual(combined["gpu"], 3 * hour)
             nodes["c1"].execute(
                 "DELETE FROM metric WHERE metric_type=?", (Metric.GPU_OCCUPIED,)
