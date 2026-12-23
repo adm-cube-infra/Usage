@@ -1,5 +1,13 @@
 # Cube Usage
 
+## Cube 版本说明
+
+成员通过 Cube ID 登录后，可以在同一工作台切换计算节点、查看个人用量并导出报表。节点管理员按获授权的范围查看统计，全局管理员可以跨节点汇总。
+
+不同节点上的 Linux 用户名和 UID 可以不同。[Cube Portal](https://github.com/adm-cube-infra/Portal) 维护身份关联，Usage 按节点和账号归集历史用量。新增节点时，还需在目标机器上部署[采集器](adm_accounting/collector.py)。
+
+## 组件概览
+
 按节点和用户统计 CPU、内存与 GPU 使用量，提供实时监控、历史报表和导出。采集器部署在计算节点，Web 与 MySQL 集中部署。
 
 [数据契约](docs/数据契约.md)说明采样口径。首次初始化后请在开放网络访问前运行 `python -m adm_accounting.manage reset-password` 修改本地管理员初始密码。
