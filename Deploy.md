@@ -1,5 +1,7 @@
 # Cube Usage 独立域名部署
 
+本文适用于 `cube-main`。默认分支 `main` 是每台主机独立运行的版本，接入 Cube ID 时请使用下方指定分支的克隆命令。
+
 这条路径在管理主机上建立一个独立域名、一个 Web 实例和一个 MySQL 实例。与 Portal 共机，Web 监听 127.0.0.1:14885，数据库监听 127.0.0.1:14338。需要 Docker Compose v2 和支持 Dockerfile 挂载语法的 BuildKit。选择独立空目录作为数据盘。先在门户登记 Usage 并选择可用的数据来源，计算节点可以稍后再接入。
 
 ## 1. 安装实例接收端
@@ -40,7 +42,7 @@ sed "s/9444/$PORT/g" edge/module.nginx >"/etc/nginx/$APP-module.inc"
 示例采用新数据库。已有台账请先导出并核对 UID 归属，不要对旧库执行首装步骤。配置文件写在 `src/Usage/config.yaml`。多台账应为各实例分配独立父目录，避免 `../unified`、节点目录及卷名冲突。
 
 ```bash
-git clone https://github.com/adm-cube-infra/Usage.git src/Usage
+git clone --branch cube-main --single-branch https://github.com/adm-cube-infra/Usage.git src/Usage
 python3 - <<'PY'
 import os,json,yaml
 from pathlib import Path
