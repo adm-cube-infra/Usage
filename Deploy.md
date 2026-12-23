@@ -1,0 +1,209 @@
+# Cube Usage 独立域名部署
+
+这条路径在管理主机上建立一个独立域名、一个 Web 实例和一个 MySQL 实例。与 Portal 共机，Web 监听 127.0.0.1:14885，数据库监听 127.0.0.1:14338。需要 Docker Compose v2 和支持 Dockerfile 挂载语法的 BuildKit。选择独立空目录作为数据盘。先在门户登记 Usage 并选择可用的数据来源，计算节点可以稍后再接入。
+
+## 1. 安装实例接收端
+
+在门户 **应用管理** 登记独立内网 HTTPS 地址，需要外网时同时填写公网地址。保存后打开 **接入配置**，将整份 JSON 通过受保护渠道保存到 `/root/lab/usage/access.json`，权限 0600。目录用 `install -d -m700 /root/lab/usage` 创建。以下命令在已完成 [Portal 安装](https://github.com/adm-cube-infra/Portal/blob/main/Deploy.md) 的 M 上运行。每个实例使用独立目录、域名、端口、凭据和数据卷。不要把密钥写进仓库。
+
+```bash
+APP=usage PORT=9446
+
+set -euo pipefail
+cd /root/lab
+source ./site
+umask 077
+# APP 为本次实例目录名，PORT 为本机接收端独占的回环端口
+mkdir -p "$APP"
+export APP PORT
+python3 - <<'PY'
+from pathlib import Path
+import json,os,re
+p=Path(os.environ["APP"])
+d=json.loads((p/"access.json").read_text())
+r=d["receiver"]
+kind,=r["clients"]
+assert r["site"]==d["client_id"] and re.fullmatch(kind+"[a-f0-9]{20}",r["site"])
+assert re.fullmatch("[a-z0-9.-]+",d["CUBE_INTERNAL_HOST"])
+r["port"]=int(os.environ["PORT"])
+for name,value in {"receiver.json":json.dumps(r),"oidc":d["client_secret"],"slo":r["clients"][kind],"site":r["site"],"host":d["CUBE_INTERNAL_HOST"]}.items():
+    (p/name).write_text(value)
+PY
+export SITE=$(cat "$APP/site") HOST=$(cat "$APP/host")
+bash edge/install-receiver "$APP/receiver.json" tls.crt tls.key
+systemctl is-active "cube-edge-$SITE"
+sed "s/9444/$PORT/g" edge/module.nginx >"/etc/nginx/$APP-module.inc"
+```
+
+## 2. 初始化 Web 和数据库
+
+示例采用新数据库。已有台账请先导出并核对 UID 归属，不要对旧库执行首装步骤。配置文件写在 `src/Usage/config.yaml`。多台账应为各实例分配独立父目录，避免 `../unified`、节点目录及卷名冲突。
+
+```bash
+git clone https://github.com/adm-cube-infra/Usage.git src/Usage
+python3 - <<'PY'
+import os,json,yaml
+from pathlib import Path
+p=Path("src/Usage")
+d=json.loads(Path("usage/access.json").read_text())
+c=yaml.safe_load((p/"config.example.yaml").read_text())
+c["site"]=yaml.safe_load(Path("src/Portal/config.yaml").read_text())["site"]
+c["web"].update(project="usage",host=d["CUBE_INTERNAL_HOST"],external_host=d.get("CUBE_EXTERNAL_HOST",""),etc="/root/lab/unified",release="cube-cluster")
+c["database"]["data"]="/var/lib/adm-accounting/mysql"
+Path("usage/summary").write_text(d["summary_token"])
+c["cube"].update(client=d["client_id"],issuer_slug=d["client_id"],
+    edge_path="/var/lib/cube-edge-"+d["client_id"]+"/local",
+    slo_token_file="/root/lab/usage/slo",oidc_secret_file="/root/lab/usage/oidc",
+    summary_token_file="/root/lab/usage/summary")
+c["collector"]["discover_active_uids"]=True
+(p/"config.yaml").write_text(yaml.safe_dump(c,allow_unicode=True))
+PY
+python3 src/Usage/configure.py --config "$BASE/src/Usage/config.yaml" --output "$BASE/cluster"
+cd cluster
+mkdir -p ../unified/secrets /var/lib/adm-accounting/mysql
+cp secrets/{oidc,iam-summary} ../unified/secrets/
+for k in root portal report monitor csrf collector;do
+  test -s "../unified/secrets/$k" || openssl rand -hex 32 >"../unified/secrets/$k"
+done
+chgrp 10001 ../unified/secrets/{portal,report,monitor,csrf,oidc,iam-summary}
+chmod 440 ../unified/secrets/{portal,report,monitor,csrf,oidc,iam-summary}
+python3 - <<'PY'
+import os,yaml,json
+from pathlib import Path
+p=Path('compose.cube.yaml')
+c=yaml.safe_load(p.read_text())
+w=c["services"]["web"]
+d=json.loads(Path('../usage/access.json').read_text())
+assert w["environment"]["CUBE_ISSUER"]==d["issuer"]
+assert w["environment"]["CUBE_CLIENT"]==d["client_id"]
+s=p.read_text().replace('../ca.crt:/cube.crt','/etc/ssl/certs/ca-certificates.crt:/cube.crt')
+s=s.replace('  web:\n','  web:\n    extra_hosts: ["'+os.environ["ID"]+':'+os.environ["M"]+'"]\n')
+p.write_text(s)
+PY
+set -a; source .env; set +a
+docker compose config --quiet
+docker compose up -d --wait db
+python3 scripts/bootstrap_db.py
+python3 scripts/cluster_schema.py
+docker compose build web
+```
+
+## 3. 配置已接入的计算节点
+
+此节以通过 [Compute](https://github.com/adm-cube-infra/Compute/blob/main/Deploy.md) 接入的 c1 为例。没有节点时先执行 `docker compose up -d --wait web`，跳过清单和采集步骤，仍然执行下节重置密码和发布网页的命令。添加节点时再回来配置。`topology.py` 不接受空清单。清单按门户实际节点填写，`usageGid` 是部署清单的标志字段，须使用预留的组号。
+
+```bash
+cd /root/lab/cluster
+cat >/usr/local/bin/live.py <<'PY'
+import json
+import sys
+from pathlib import Path
+
+p = Path.home() / "live"
+for line in sys.stdin.buffer:
+    if len(line) > 1048576:
+        break
+    data = json.loads(line)
+    if not isinstance(data.get("at_us"), int):
+        break
+    f = p / "next"
+    f.write_bytes(line)
+    f.chmod(0o640)
+    f.replace(p / "snapshot.json")
+PY
+chmod 755 /usr/local/bin/live.py
+cat >applications.json <<'JSON'
+[{"id":"c1","host":"192.0.2.11","title":"计算节点 1","usageGid":32080}]
+JSON
+editor applications.json
+python3 scripts/topology.py render
+python3 scripts/topology.py nodes
+```
+
+每个节点在 M 创建 `install -d -m700 /root/lab/c1`，通过已核验主机密钥的运维通道将节点的 `/root/lab/pre-cache/stream.pub` 复制到该目录。不要复制私钥。逐台执行以下命令，c2 对应 usage2。严格使用实际来源 IP，并保留节点对应的独立采集密钥。
+
+```bash
+cd /root/lab/cluster
+n=c1
+ip=192.0.2.11
+u=usage1
+test -s "../$n/stream.pub"
+ssh-keygen -lf "../$n/stream.pub"
+pub=$(cut -d' ' -f1,2 "../$n/stream.pub")
+getent passwd "$u" >/dev/null && { echo "转发账号已存在，请核对"; exit 1; }
+useradd -r -M -d "/home/$u" -s /bin/sh "$u"
+install -d -m755 "/home/$u" "/home/$u/.ssh" "/home/$u/live"
+printf 'from="%s",restrict,port-forwarding,permitopen="127.0.0.1:14338",command="/usr/bin/python3 /usr/local/bin/live.py" %s\n' "$ip" "$pub" >"/home/$u/.ssh/authorized_keys"
+chmod 644 "/home/$u/.ssh/authorized_keys"
+install -d -o "$u" -g 10001 -m2750 "../$n/live"
+echo "/root/lab/$n/live /home/$u/live none bind 0 0" >>/etc/fstab
+mount "/home/$u/live"
+install -d -m700 "../$n/secrets"
+test -s "../$n/secrets/collector" || openssl rand -hex 32 >"../$n/secrets/collector"
+```
+
+## 4. 网站与个人摘要
+
+首批节点执行 seed 一次，验证账号、挂载和数据库节点一致。之后新增节点执行 `python3 scripts/topology.py render` 和 `python3 scripts/topology.py prepare c2`，重新创建 Web 服务，在台账管理页启用新节点，再执行 verify。重复渲染时保留所有已启用节点。
+
+```bash
+cd /root/lab/cluster
+python3 scripts/topology.py seed
+python3 scripts/topology.py verify
+sed -i 's/compose.cube.yaml/compose.override.yaml/' .env
+set -a;source .env;set +a
+docker compose config --quiet
+docker compose up -d --wait web
+docker compose exec web python -m adm_accounting.manage reset-password
+cat >/etc/nginx/usage-extra.inc <<'NGINX'
+location = /internal/personal-usage {
+  allow @M@; deny all;
+  proxy_set_header Host $host;
+  proxy_pass http://127.0.0.1:14885;
+}
+location ^~ /internal/ {return 404;}
+NGINX
+sed -i "s/@M@/$M/g" /etc/nginx/usage-extra.inc
+bash ../app-proxy usage 14885
+```
+
+## 5. 在节点启动采集
+
+在 M 上从 `/root/lab/cluster` 打包采集代码，使用经过主机密钥校验的维护通道传送。示例中的 `root@计算节点` 可替换成现有管理账号并通过 sudo 安装，不需要开放新的 root 远程登录。采集器模板在 `src/Usage/config.yaml` 中配置，GPU 按驱动选择，沐曦探针参阅 `scripts/build-metax.sh`。
+
+```bash
+cd /root/lab/cluster
+n=c1
+target=root@192.0.2.11
+ssh "$target" 'install -d -m700 /root/lab/pre-cache/collector /etc/adm-accounting/secrets'
+tar cf - adm_accounting requirements-collector.txt -C deploy collector.toml -C systemd accounting-collector.service |
+  ssh "$target" 'tar xf - -C /root/lab/pre-cache/collector'
+ssh "$target" 'install -m600 /dev/stdin /etc/adm-accounting/secrets/collector' <"../$n/secrets/collector"
+```
+
+在目标计算节点以 root 执行。确认已有转发配置中的目标 IP 和端口指向台账所在主机。
+
+```bash
+set -euo pipefail
+umask 077
+cd /root/lab/pre-cache
+n=$(cat /etc/cube-node)
+d=/etc/adm-accounting
+test -s "$d/secrets/collector"
+install -m600 stream "$d/stream"
+install -m600 /etc/cube-push/hosts "$d/hosts"
+printf 'ADM_NODE_ID=%s\nADM_DB_PORT=14336\n' "$n" >"$d/collector.env"
+sed "s/CUSER@/usage${n#c}@/" cube-compute/join/forward.service >/etc/systemd/system/cube-forward.service
+install -d -m755 /opt/adm-accounting/current /var/lib/adm-accounting/live
+cp -r collector/adm_accounting /opt/adm-accounting/current/
+python3 -m venv /opt/adm-accounting/current/.venv
+/opt/adm-accounting/current/.venv/bin/pip install -r collector/requirements-collector.txt
+install -m600 collector/collector.toml "$d/collector.toml"
+install -m644 collector/accounting-collector.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now cube-forward accounting-collector
+systemctl is-active cube-forward accounting-collector
+journalctl -u accounting-collector -u cube-forward -n 25 --no-pager
+```
+
+最后在门户启用应用、授权并登录。确认 `/auth/cube` 回到台账首页，M 上 `/root/lab/c1/live/snapshot.json` 时间更新，管理页可以查看实时状态。历史数据需要完成账号与节点身份关联并等采集落库。个人中心显示“暂无可查看的计算节点”时先检查关联。若摘要出现 403，检查应用授权、实例的 summary_token 和内网 Nginx 来源规则。升级时先备份数据库、数据卷实际路径、所有 secrets 和 .env，不要删除卷。
