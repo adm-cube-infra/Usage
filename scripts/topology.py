@@ -24,7 +24,7 @@ def inventory(apps):
             raise ValueError("duplicate node alias or UUID")
         aliases.add(key)
         instances.add(uid)
-        if a.get("retired"):
+        if a.get("retired") or a.get("toolkit_paused"):
             continue
         label = a.get("usageLabel", a["title"])
         if (
@@ -52,10 +52,22 @@ def legacy(nodes):
     return {k: v["index"] for k, v in nodes.items() if v["index"] is not None}
 
 
+def stream_home(node):
+    """Legacy hosts use usage1 etc., Toolkit installs a per-instance user."""
+    marker = Path(".toolkit-instance")
+    if not marker.exists():
+        return None
+    uid = canonical(marker.read_text().strip())
+    if not re.fullmatch("c[1-9][0-9]{0,2}", node):
+        raise ValueError("invalid stream node")
+    return Path("/home") / ("cu" + uid.replace("-", "")[:16] + node)
+
+
 def render(nodes):
     content = Path("compose.cube.yaml").read_text().rstrip() + "\n"
     for key in nodes:
-        content += f"      - ../{key}/live:/run/adm-live/{key}:ro\n"
+        live = stream_home(key) or Path("..") / key
+        content += f"      - {live}/live:/run/adm-live/{key}:ro\n"
     out = Path("compose.override.yaml")
     tmp = out.with_suffix(".new")
     tmp.write_text(content)
@@ -98,6 +110,34 @@ def seed(nodes, only=None):
         provision(key, path, nodes[key]['instance'])
 
 
+def sync(nodes):
+    """Reconcile an explicit Toolkit selection without deleting historical facts."""
+    from cluster_schema import assert_binding
+    from instance_guard import expected_site
+    if canonical(Path(".toolkit-instance").read_text().strip()) != expected_site()[0]:
+        raise ValueError("wrong Usage deployment")
+    seed(nodes)
+    rows = json.loads(Path("applications.json").read_text())
+    for row in rows:
+        alias = row["id"]
+        if row.get("retired") or not any(row.get(k) for k in ("toolkit_paused", "toolkit_resume", "toolkit_detached")):
+            continue
+        assert_binding(alias, row["instance"])
+        if row.get("toolkit_paused") or row.get("toolkit_detached"):
+            mysql(f"UPDATE accounting.cluster_node SET enabled=0 WHERE node_id='{alias}';"
+                  f"ALTER USER 'adm_collector_{alias}'@'%' ACCOUNT LOCK")
+            for pid in mysql(f"SELECT ID FROM information_schema.processlist WHERE user='adm_collector_{alias}'").splitlines():
+                mysql(f"KILL CONNECTION {int(pid)}")
+        elif not (stream_home(alias) / ".ssh/authorized_keys.detached").exists():
+            mysql(f"ALTER USER 'adm_collector_{alias}'@'%' ACCOUNT UNLOCK;"
+                  f"UPDATE accounting.cluster_node SET enabled=1 WHERE node_id='{alias}'")
+        row.pop("toolkit_resume", None)
+    path = Path("applications.json")
+    tmp = path.with_suffix(".new")
+    tmp.write_text(json.dumps(rows))
+    tmp.replace(path)
+
+
 def verify(nodes):
     require_site(mysql)
 
@@ -119,7 +159,7 @@ def verify(nodes):
                     ids.add(alias)
     mounts = set(
         re.findall(
-            r"\.\./([a-z][a-z0-9]*)/live:/run/adm-live/\1:ro",
+            r"(?:\.\./|/home/cu[0-9a-f]{16})([a-z][a-z0-9]*)/live:/run/adm-live/\1:ro",
             Path("compose.override.yaml").read_text(),
         )
     )
@@ -127,7 +167,7 @@ def verify(nodes):
         if expected != actual:
             raise RuntimeError(f"{what} catalog mismatch {sorted(expected ^ actual)}")
     for key in nodes:
-        if not (Path("..") / key / "live").is_dir():
+        if not ((stream_home(key) or Path("..") / key) / "live").is_dir():
             raise RuntimeError("missing live path " + key)
     print("Usage inventory verified", *nodes)
 
@@ -161,6 +201,8 @@ if __name__ == "__main__":
         render(nodes)
     elif action == "verify":
         verify(nodes)
+    elif action == "sync":
+        sync(nodes)
     elif action == "seed":
         if any((Path("../unified") / k).exists() for k in ("published", "writing")):
             sys.exit("initialization forbidden on active cluster")

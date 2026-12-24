@@ -12,7 +12,7 @@ import tempfile
 
 from bootstrap_db import mysql
 from instance_guard import canonical, expected_site, require_site
-from topology import retire, render, inventory
+from topology import retire, render, inventory, stream_home
 
 
 HOMES = Path("/home")
@@ -61,7 +61,7 @@ def writer(action, node, uid, site, params, key, manifest, rows, record):
     new = valid_ip(params.get("new", old))
     if record["host"] not in (old, new) or (old != new and action not in ("writer-address", "writer-probe")):
         raise ValueError("Usage source address mismatch")
-    home = HOMES / ("usage" + node[1:])
+    home = stream_home(node) or HOMES / ("usage" + node[1:])
     public = key / "stream.pub"
     secret = key / "secrets/collector"
     auth = home / ".ssh/authorized_keys"
@@ -163,7 +163,7 @@ def reconcile(action, node, uid, site, params=None):
                 f"WHERE node_id='{node}' AND NOT retired").strip() != uid:
             raise ValueError("missing or retired Usage writer")
         return writer(action, node, uid, site, params, key, manifest, rows, record)
-    home = HOMES / ("usage" + node[1:])
+    home = stream_home(node) or HOMES / ("usage" + node[1:])
     stream, parked = forwarding(home, key / "stream.pub", record["host"])
     if action == "restore":
         if parked.exists():
