@@ -50,6 +50,7 @@ p=Path("src/Usage")
 d=json.loads(Path("usage/access.json").read_text())
 c=yaml.safe_load((p/"config.example.yaml").read_text())
 c["site"]=yaml.safe_load(Path("src/Portal/config.yaml").read_text())["site"]
+c["site"].pop("transport",None)
 c["web"].update(project="usage",host=d["CUBE_INTERNAL_HOST"],external_host=d.get("CUBE_EXTERNAL_HOST",""),etc="/root/lab/unified",release="cube-cluster")
 c["database"]["data"]="/var/lib/adm-accounting/mysql"
 Path("usage/summary").write_text(d["summary_token"])
@@ -212,7 +213,7 @@ tar cf - adm_accounting requirements-collector.txt -C deploy collector.toml -C s
 ssh "$target" 'install -m600 /dev/stdin /etc/adm-accounting/secrets/collector' <"../$n/secrets/collector"
 ```
 
-在目标计算节点以 root 执行。确认已有转发配置中的目标 IP 和端口指向台账所在主机。
+在目标计算节点以 root 执行。确认已有转发配置中的目标主机名或 IP 和端口指向台账所在主机。
 
 ```bash
 set -euo pipefail
@@ -257,7 +258,7 @@ journalctl -u accounting-collector -u cube-forward -n 25 --no-pager
 
 1. 先让应用进入维护并等待策略生效。轮换会重建业务 Web 容器，提前通知使用者。
 2. 在应用管理中点击“轮换接入密钥”。管理端根据实例 ID 分发 OIDC、推送、统一退出和身份关联密钥，台账另有摘要密钥。若显示同步中，检查 `cube-policy`、`cube-cert@*` 和接收端日志。请勿用旧接入配置覆盖更新后的文件。
-3. 换网址时，先更新 DNS、证书、业务站点的 URL 配置和反代，再点“变更地址”。接收端默认使用新内网入口的 `/cube-module/snapshot`。重新核对接入配置，更新站点保存的回调和主机名。仅改变同一域名的解析时无需轮换。
+3. 核对业务域名、反向代理、OIDC 回调及接收端，异机使用稳定的内网域名。仅更新域名解析时无需轮换。
 4. 启用并等待生效，用新浏览器会话从门户访问服务，检查已有业务数据及统一退出。
 
 参考部署将 cluster、unified 和接入目录置于同一父目录。接入密钥与节点采集口令分开管理。轮换采集口令后检查最新快照及入库时间。

@@ -108,7 +108,17 @@ def envfile(name, values):
 
 def generate(cfg):
     site = cfg["site"]
-    addr = str(ipaddress.IPv4Address(site["management_ip"]))
+    # The first render needs an address for local listeners and source ACLs.
+    endpoint = site["management_ip"]
+    if endpoint == "management" + site["host_suffix"] + "." + site["internal_domain"]:
+        import socket
+        try:
+            ips = {row[4][0] for row in socket.getaddrinfo(domain(endpoint), None, socket.AF_INET)}
+        except socket.gaierror as exc:
+            raise ValueError("cannot resolve management hostname") from exc
+        check(len(ips) == 1, "management hostname must resolve to one IPv4")
+        endpoint = ips.pop()
+    addr = str(ipaddress.IPv4Address(endpoint))
     suffix = site["host_suffix"]
     check(re.fullmatch("(?:-[a-z0-9-]{1,24})?", suffix), "host_suffix")
     internal = domain(site["internal_domain"])
