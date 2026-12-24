@@ -1,5 +1,7 @@
 # Cube Usage
 
+Cube 接入支持按实例轮换凭据。变更业务入口时可保留实例 ID、已有账号和授权。 详见[部署和维护指南](Deploy.md)。
+
 [Cube 部署指南](Deploy.md) · 统一认证使用 `cube-main` 分支。[独立版](https://github.com/adm-cube-infra/Usage/tree/main) 单独维护。
 
 ## Cube 版本说明

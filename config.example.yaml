@@ -26,6 +26,7 @@ cube:
   enabled: true
   client: usage
   issuer_slug: usage
+  account_namespace: ""  # 仅同一目录迁址时保留首次部署的完整 issuer
   ca_path: ../ca.crt
   edge_path: /var/lib/cube-edge/local
   slo_token_file: ""

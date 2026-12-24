@@ -17,7 +17,9 @@ from flask import abort, g, redirect, request, session
 from .database import connect
 from . import auth
 
-ISSUER = os.environ.get("CUBE_ISSUER", "")
+# Only an explicit same-directory move may retain the original database namespace.
+TOKEN_ISSUER = os.environ.get("CUBE_ISSUER", "")
+ISSUER = (os.environ.get("CUBE_ACCOUNT_NAMESPACE") or TOKEN_ISSUER) if TOKEN_ISSUER else ""
 HOST_SUFFIX = os.environ.get("CUBE_HOST_SUFFIX","")
 BROWSER_SSO = {}
 PUBLIC_HOST = None
@@ -138,7 +140,7 @@ def register_local():
 
 
 def issue_external(claims):
-    if not claims or claims.get("iss") != ISSUER:
+    if not claims or claims.get("iss") != TOKEN_ISSUER:
         abort(403)
     try:
         subject = str(UUID(claims["sub"]))
@@ -199,7 +201,7 @@ def setup(app, page):
         "cube",
         client_id=os.environ["CUBE_CLIENT"],
         client_secret=Path("/run/adm/oidc").read_text().strip(),
-        server_metadata_url=ISSUER + ".well-known/openid-configuration",
+        server_metadata_url=TOKEN_ISSUER + ".well-known/openid-configuration",
         client_kwargs={
             "scope": "openid profile email",
             "code_challenge_method": "S256",

@@ -235,6 +235,10 @@ def generate(cfg):
             edit("compose.cube.yaml", {mount: mount + "\n" + mount.replace("iam-summary", "iam-bindings")})
         if cube["slo_token_file"]:
             env["CUBE_SLO_TOKEN"] = secret(cube["slo_token_file"])
+        namespace = cube["account_namespace"]
+        if namespace:
+            check(re.fullmatch(r"https://[a-z0-9.-]+/application/o/"+re.escape(cube["issuer_slug"])+"/",namespace),"account namespace")
+            env["CUBE_ACCOUNT_NAMESPACE"] = namespace
         env["CUBE_INTERNAL_HOST"] = values["ADM_HOST"]
         env["CUBE_EXTERNAL_HOST"] = domain(w["external_host"] or "usage" + suffix + "." + external)
         check(env["CUBE_INTERNAL_HOST"] != env["CUBE_EXTERNAL_HOST"],"distinct browser entries")
