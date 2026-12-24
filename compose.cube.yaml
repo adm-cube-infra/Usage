@@ -6,11 +6,13 @@ services:
     environment:
       CUBE_ISSUER: https://192.0.2.229/application/o/usage/
       CUBE_CLIENT: usage
+      CUBE_INSTANCE_UUID: ${CUBE_INSTANCE_UUID:?set cube.instance}
       CUBE_ORIGIN: https://${ADM_HOST}
       REQUESTS_CA_BUNDLE: /cube.crt
     volumes:
       - ${ADM_ETC}/secrets/iam-summary:/run/adm/iam-summary:ro
       - /var/lib/cube-edge/local:/cube:ro
       - ../ca.crt:/cube.crt:ro
+      - ${ADM_ETC}/secrets/instance-key:/run/adm/instance-key:ro
       - ${ADM_ETC}/secrets/oidc:/run/adm/oidc:ro
       - /var/lib/cube-edge/local:/run/cube-report:ro

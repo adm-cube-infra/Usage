@@ -59,6 +59,11 @@ for role in root collector portal report monitor csrf; do
 done
 printf '%s\n' "$release" > "$release_dir/RELEASE"
 if [[ $mode != web ]]; then
+    wheel_args=()
+    if compgen -G 'deploy/wheels/*.whl' >/dev/null; then
+        python3 deploy/wheelhouse.py verify deploy/wheels
+        wheel_args=(--network none -v "$release_dir/deploy/wheels:/wheels:ro" -e PIP_NO_INDEX=1 -e PIP_FIND_LINKS=/wheels)
+    fi
     if ! [[ -x .venv/bin/python ]]; then python3 -m venv --without-pip .venv; fi
     if ! .venv/bin/python -c 'import pymysql, pynvml, dbus_next' 2>/dev/null; then
         site=$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
@@ -66,6 +71,8 @@ if [[ $mode != web ]]; then
         for prior in "$root"/releases/*; do
             [[ $prior != "$release_dir" && -x $prior/.venv/bin/python ]] || continue
             cmp -s requirements-collector.txt "$prior/requirements-collector.txt" || continue
+            cmp -s requirements-constraints.txt "$prior/requirements-constraints.txt" || continue
+            [[ ${#wheel_args[@]} == 0 ]] || continue
             if "$prior/.venv/bin/python" -c 'import pymysql, pynvml, dbus_next' 2>/dev/null; then
                 prior_site=$("$prior/.venv/bin/python" -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
                 cp -a "$prior_site/." "$site/"
@@ -73,7 +80,7 @@ if [[ $mode != web ]]; then
             fi
         done
         if ! .venv/bin/python -c 'import pymysql, pynvml, dbus_next' 2>/dev/null; then
-            docker run --rm --cpus=1 --memory=512m \
+            docker run --rm --cpus=1 --memory=512m "${wheel_args[@]}" \
                 -v "$site:/target" -v "$release_dir/requirements-collector.txt:/requirements:ro" \
                 -v "$release_dir/requirements-constraints.txt:/constraints:ro" \
                 python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \

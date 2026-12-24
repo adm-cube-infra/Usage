@@ -1,0 +1,61 @@
+name: Cube images
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release tag (v1.2.3 or v1.2.3-rc.1)
+        required: true
+        type: string
+permissions:
+  contents: read
+  packages: write
+concurrency:
+  group: cube-release
+  cancel-in-progress: false
+env:
+  VERSION: ${{ inputs.version }}
+  IMAGES: 'cube-usage'
+jobs:
+  build:
+    if: github.repository == 'adm-cube-infra/Usage' && github.ref == 'refs/heads/cube-main'
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    outputs:
+      amd64: ${{ steps.push.outputs.amd64 }}
+      arm64: ${{ steps.push.outputs.arm64 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: bash .github/release.sh check
+      - name: Download verified dependencies
+        run: python3 deploy/wheelhouse.py download deploy/wheels
+      - name: Build and smoke test
+        run: bash .github/release.sh build "${{ matrix.arch }}"
+      - id: push
+        name: Push native image
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash .github/release.sh push "${{ matrix.arch }}"
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Publish verified indexes
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AMD: ${{ needs.build.outputs.amd64 }}
+          ARM: ${{ needs.build.outputs.arm64 }}
+        run: bash .github/release.sh publish

@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 
 import yaml
+from adm_accounting.instances import canonical
 
 ROOT = Path(__file__).resolve().parent
 
@@ -202,6 +203,8 @@ def generate(cfg):
     )
     check(re.fullmatch("[a-z0-9][a-z0-9_-]*", w["project"]), "project")
     if cube["enabled"]:
+        if cube["instance"]:
+            values["CUBE_INSTANCE_UUID"] = canonical(cube["instance"])
         values["COMPOSE_FILE"] = "compose.yaml:compose.cube.yaml"
     envfile(".env", values)
     edit(
@@ -266,6 +269,7 @@ def generate(cfg):
         "collector.env",
         dict(
             ADM_NODE_ID=collector["node"],
+            ADM_NODE_UUID=canonical(collector["node_uuid"]) if collector["node_uuid"] else "",
             ADM_DB_HOST=domain(collector["db_host"]),
             ADM_DB_PORT=collector["local_port"],
         ),

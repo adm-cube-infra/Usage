@@ -9,8 +9,9 @@
 </tbody></table></div>
 {% endmacro %}
 {% block body %}
-<div class="page-top"><h1>{{ '集群总览' if g.managed else '我的集群用量' }}</h1><p class="secondary">按身份归并 · {{ start }} 至 {{ end }}</p></div>
+<div class="page-top"><h1>{{ '已移除节点历史' if g.history else '集群总览' if g.managed else '我的集群用量' }}</h1><p class="secondary">按身份归并 · {{ start }} 至 {{ end }}</p></div>
 <form class="panel actions cluster-box" method="get">
+{% if g.history %}<input type="hidden" name="history" value="1">{% endif %}
 <label>节点<select name="node"><option value="">所有可见节点</option>{% for key,label in nodes.items() %}<option value="{{ key }}" {% if selected==key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
 <label>开始日期<input type="date" name="start" value="{{ start }}" required></label>
 <label>结束日期<input type="date" name="end" value="{{ end }}" required></label>
@@ -19,8 +20,8 @@
 {% if g.managed and (not selected or selected in g.managed) %}<button class="outline" formaction="/cluster/export/csv">导出管理范围 CSV</button>{% endif %}
 </form>
 <div class="node-grid">{% for node,label in nodes.items() if not selected or selected==node %}
-<section class="panel cluster-box"><h2>{{ label }} <small>{{ node }}</small></h2>
-<p>{% if node in status %}{{ status[node] }} · <a href="/monitor/?node={{ node }}">实时监控</a> · {% endif %}<a href="/report/?node={{ node }}&amp;start={{ start }}&amp;end={{ end }}&amp;metric=cpu&amp;metric=ram&amp;query=1">节点明细</a></p></section>{% endfor %}</div>
+<section class="panel cluster-box"><h2>{{ label }} <small>{{ node }}</small></h2><small>{{ node_uuids[node] }}</small>
+<p>{% if node in status and not g.history %}{{ status[node] }} · <a href="/monitor/?node={{ node }}">实时监控</a> · {% endif %}<a href="/report/?{% if g.history %}history=1&amp;{% endif %}node={{ node }}&amp;node_uuid={{ node_uuids[node] }}&amp;start={{ start }}&amp;end={{ end }}&amp;metric=cpu&amp;metric=ram&amp;query=1">节点明细</a></p></section>{% endfor %}</div>
 <div data-modules="cluster"><section class="panel" data-pane="summary" data-label="跨节点汇总"><div class="section-header"><h2>跨节点汇总</h2><span>{{ totals|length }} 个身份</span></div>{{ table(totals,false) }}</section>
 <section class="panel" data-pane="compare" data-label="节点用量对照"><div class="section-header"><h2>节点用量对照</h2></div>{{ table(records,true) }}</section></div>
 <details><summary>统计口径</summary><p>同一 Cube ID 跨节点合并，未关联的账号分别统计。CPU 和 GPU 用量累加，RAM 取峰值。同一节点的登录时长去重，跨节点相加。</p></details>

@@ -9,9 +9,14 @@ files=(adm_accounting db deploy scripts tests compose.yaml Dockerfile requiremen
 bundle=$(mktemp /tmp/adm-accounting.XXXXXXXX)
 wheel_stage=$(mktemp -d /tmp/adm-wheels.XXXXXXXX)
 trap 'rm -f "$bundle"; rm -rf "$wheel_stage"' EXIT
-tar --exclude=__pycache__ --exclude='*.pyc' --sort=name --mtime='UTC 2026-12-13' -cf "$bundle" "${files[@]}"
+tar --exclude='deploy/wheels/*.whl' --exclude=__pycache__ --exclude='*.pyc' --sort=name --mtime='UTC 2026-12-13' -cf "$bundle" "${files[@]}"
+if [[ -z ${ADM_WHEELHOUSE:-} ]] && compgen -G 'deploy/wheels/*.whl' >/dev/null; then
+    ADM_WHEELHOUSE=deploy/wheels
+fi
 if [[ -n ${ADM_WHEELHOUSE:-} ]]; then
-    (cd "$ADM_WHEELHOUSE" && sha256sum -c - < "$OLDPWD/deploy/wheels.sha256") >/dev/null
+    arch=()
+    if [[ -n ${ADM_TARGET_ARCH:-} ]]; then arch=(--arch "$ADM_TARGET_ARCH"); fi
+    python3 deploy/wheelhouse.py verify "$ADM_WHEELHOUSE" "${arch[@]}"
     mkdir -p "$wheel_stage/deploy/wheels"
     cp -- "$ADM_WHEELHOUSE"/*.whl "$wheel_stage/deploy/wheels/"
     tar --sort=name --mtime='UTC 2026-12-13' -rf "$bundle" -C "$wheel_stage" deploy/wheels

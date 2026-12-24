@@ -16,6 +16,7 @@ from .gpu import GpuProcess, available, gpu_metrics
 from .host import (BOOT_ID, account_list, audit_processes, cron_cpu_delta, cron_usage,
                    host_cpu, host_memory, mono_us, slices_for, wall_us)
 from .login import Login
+from .instances import node_uuid
 from .store import Spool, SpoolFull, Writer, revision, stable_json
 
 LOG = logging.getLogger(__name__)
@@ -114,7 +115,11 @@ class Collector:
             raise ValueError("bucket_seconds must be a positive divisor of 3600")
         self.started = wall_us()
         self.directory = directory
-        self.spool = Spool(directory / "outbox.sqlite", int(config.get("spool_mib", 256)) << 20)
+        self.instance = node_uuid() if os.getenv("ADM_NODE_ID") else None
+        spooldir = directory / "instances" / self.instance if self.instance else directory
+        spooldir.mkdir(mode=0o700, exist_ok=True, parents=True)
+        self.spool = Spool(spooldir / "outbox.sqlite", int(config.get("spool_mib", 256)) << 20,
+                           self.instance)
         self.schedule = WindowSchedule.setup(seconds * SECOND, self.started, self.spool.read("window", None))
         self.config = {**config, "window_schedule_us": self.schedule.fields()}
         self.revision = revision(self.config)
@@ -445,6 +450,7 @@ class Collector:
         directory = self.directory / "live"
         temp = directory / "snapshot.tmp"
         payload = {
+            "node_uuid": self.instance,
             "at_us": now, "started_us": self.started, "live": self.live, "providers": self.status,
             "users": [dict(id=r[0], uid=r[1], name=r[2], state=r[5], online=r[0] in self.logged_in,
                            outside_processes=self.outside.get(r[1], 0))

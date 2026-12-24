@@ -7,6 +7,7 @@ import threading
 import uuid
 
 from .database import connect
+from .instances import canonical
 from .host import wall_us
 
 LOG = logging.getLogger(__name__)
@@ -25,7 +26,8 @@ class SpoolFull(RuntimeError):
 
 
 class Spool:
-    def __init__(self, path, bytes_max):
+    def __init__(self, path, bytes_max, instance=None):
+        self.instance = canonical(instance) if instance is not None else None
         self.path = path
         self.bytes_max = bytes_max
         self.db = self.open()
@@ -37,6 +39,12 @@ class Spool:
             );
             CREATE TABLE IF NOT EXISTS state (id TEXT PRIMARY KEY, json TEXT NOT NULL);
         """)
+        if self.instance:
+            with self.db:
+                self.db.execute("INSERT OR IGNORE INTO state VALUES('node_uuid',?)", (stable_json(self.instance),))
+            if self.read("node_uuid", None) != self.instance:
+                self.db.close()
+                raise ValueError("采集缓存来自其他节点")
         # Bound the physical database as well as the useful payload. Metadata and SQLite page
         # overhead have a separate bounded margin. WAL checkpointing is automatic.
         self.db.execute(f"PRAGMA max_page_count={bytes_max // 4096 + 16384}")
@@ -58,6 +66,8 @@ class Spool:
 
     def put(self, payload, state):
         import zlib
+        if payload and self.instance:
+            payload = dict(payload, node_uuid=self.instance)
         encoded = zlib.compress(stable_json(payload).encode(), 3) if payload else b""
         with self.db:
             if encoded:
@@ -103,7 +113,10 @@ class Writer(threading.Thread):
                 seq, key, created, compressed = rows[0]
                 if connection is None:
                     connection = connect("collector")
-                apply(connection, bytes.fromhex(key), created, json.loads(zlib.decompress(compressed)))
+                payload = json.loads(zlib.decompress(compressed))
+                if payload.get("node_uuid") != self.spool.instance:
+                    raise ValueError("缓存批次来自其他节点")
+                apply(connection, bytes.fromhex(key), created, payload)
                 with local:
                     local.execute("DELETE FROM outbox WHERE seq=?", (seq,))
                 self.status = {"db": "ok", "checked_us": wall_us(), "last_commit_us": wall_us()}
@@ -126,6 +139,10 @@ class Writer(threading.Thread):
 def apply(connection, key, created, data):
     try:
         with connection.cursor() as cur:
+            if "node_uuid" in data:
+                cur.execute("SELECT node_uuid FROM writer_identity")
+                if cur.fetchone() != (canonical(data["node_uuid"]),):
+                    raise ValueError("采集批次与数据库授权节点不匹配")
             cur.execute("INSERT IGNORE INTO applied_batch(id,created_us) VALUES (%s,%s)", (key, created))
             if cur.rowcount == 0:
                 connection.commit()

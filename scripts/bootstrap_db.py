@@ -24,6 +24,11 @@ def mysql(sql):
 
 
 def main():
+    if "CUBE_INSTANCE_UUID" in os.environ or Path("compose.cube.yaml").exists() and Path(".env").exists() and re.search(
+        r"^CUBE_INSTANCE_UUID=", Path(".env").read_text(), re.M
+    ):
+        from instance_guard import require_site
+        require_site(mysql, initialize=True)
     mysql("""
         CREATE DATABASE IF NOT EXISTS accounting CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_cs;
         CREATE TABLE IF NOT EXISTS accounting.schema_migration (

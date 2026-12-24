@@ -15,13 +15,15 @@
 </div>
 {% endmacro %}
 {% block body %}
-<nav class="actions node-tabs" aria-label="计算节点">{% for k,v in g.nodes.items() %}<a href="/report/?node={{ k }}&amp;metric=cpu&amp;metric=ram&amp;query=1" {% if k==g.node %}aria-current="page"{% endif %}>{{ v }}</a>{% endfor %}</nav>
+<nav class="actions node-tabs" aria-label="计算节点">{% for k,v in g.nodes.items() %}<a href="/report/?{% if g.history %}history=1&amp;{% endif %}node={{ k }}&amp;node_uuid={{ g.node_uuids[k] }}&amp;metric=cpu&amp;metric=ram&amp;query=1" {% if k==g.node %}aria-current="page"{% endif %}>{{ v }}</a>{% endfor %}</nav>
 <div class="page-top">
   <h1>{{ '我的用量' if personal else '资源台账' }}</h1><span class="secondary">{{ f.zone }} · ISO 周从周一开始</span>
 </div>
 <details class="panel filter-box" {% if not queried or f.missing_required_selection %}open{% endif %}>
 <summary><span data-icon="settings">查询条件</span><span class="secondary">{{ start_date }} 至 {{ end_date }} · {{ granularities[f.granularity] }}</span></summary>
 <form class="filters" method="get">
+  {% if g.history %}<input type="hidden" name="history" value="1">{% endif %}
+  <input type="hidden" name="node_uuid" value="{{ g.node_uuids[g.node] }}">
   <input type="hidden" name="node" value="{{ g.node }}"><input type="hidden" name="selection_submitted" value="1">
   <div class="filter-grid report-range">
     <label>开始日期<input type="date" name="start" value="{{ start_date }}" required></label>

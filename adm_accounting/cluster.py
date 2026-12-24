@@ -25,43 +25,45 @@ def change_node(cur):
         )
     generation = request.form.get("version")
     if generation is None:
-        cur.execute(
-            "SELECT node_id FROM cluster_node WHERE node_id=%s FOR UPDATE", (node,)
-        )
-        if cur.fetchone():
-            abort(409)
-        cur.execute(
-            "INSERT INTO cluster_node(node_id,label) VALUES(%s,%s)", (node, label)
-        )
-    else:
-        enabled = request.form.get("enabled") == "1"
-        if enabled:
-            with connect("report", node=node) as report, report.cursor() as verify:
-                verify.execute("SELECT 1 FROM identity LIMIT 1")
-        cur.execute(
-            """UPDATE cluster_node SET label=%s, enabled=%s,generation=generation+1
-        WHERE node_id=%s AND generation=%s""",
-            (label, enabled, node, int(generation)),
-        )
-        if not cur.rowcount:
-            abort(409)
+        raise ValueError("请先按 IAM 登记信息准备采集连接。")
+    enabled = request.form.get("enabled") == "1"
+    if enabled:
+        with connect("report", node=node) as report, report.cursor() as verify:
+            verify.execute("SELECT 1 FROM identity LIMIT 1")
+    cur.execute(
+        """UPDATE cluster_node SET label=%s, enabled=%s,generation=generation+1
+        WHERE node_id=%s AND instance_uuid=%s AND generation=%s AND NOT retired""",
+        (label, enabled, node, request.form.get("node_uuid"), int(generation)),
+    )
+    if not cur.rowcount:
+        abort(409)
 
 
 def visible_nodes():
     with connect("portal", autocommit=True) as db, db.cursor() as cur:
+        # Determine global role before per-node managers are elevated for a single report.
+        history = request.args.get("history") == "1"
+        if history and g.principal[1] != "admin":
+            abort(403)
+        g.history = history
         cur.execute(
-            "SELECT node_id,label FROM cluster_node WHERE enabled ORDER BY node_id"
+            "SELECT node_id,label,instance_uuid,retired FROM cluster_node "
+            "WHERE IF(%s,retired,enabled AND NOT retired) ORDER BY node_id", (history,)
         )
-        nodes = {k: v for k, v in cur.fetchall() if "cube_scope" not in g or k in g.cube_scope}
+        rows = [row for row in cur.fetchall() if history or "cube_scope" not in g or row[0] in g.cube_scope]
+        g.node_uuids = {k: uid for k, _, uid, _ in rows}
+        g.retired_nodes = {k for k, _, _, retired in rows if retired}
+        nodes = {k: label + (" · 已移除" if retired else "") for k, label, _, retired in rows}
         if g.principal[1] == "admin":
             g.managed = set(nodes)
             return nodes
         g.managed = g.get("managed", set()) & nodes.keys()
         cur.execute(
-            "SELECT DISTINCT node_id FROM portal_grant WHERE account=%s",
+            "SELECT DISTINCT node_uuid FROM portal_grant WHERE account=%s",
             (g.principal[0],),
         )
-        allowed = g.managed | {r[0] for r in cur.fetchall()}
+        granted = {r[0] for r in cur.fetchall()}
+        allowed = g.managed | {n for n, uid in g.node_uuids.items() if uid in granted}
         return {k: v for k, v in nodes.items() if k in allowed}
 
 
@@ -69,41 +71,43 @@ def select_node(role):
     g.usage_global_admin = g.principal[1] == "admin"
     g.nodes = visible_nodes()
     if role == "monitor":
-        g.nodes = {k: v for k, v in g.nodes.items() if k in g.managed}
+        g.nodes = {k: v for k, v in g.nodes.items() if k in g.managed and k not in g.retired_nodes}
     if len(request.args.getlist("node")) > 1:
         abort(400)
     node = request.args.get("node", next(iter(g.nodes), None))
     if node not in g.nodes:
         abort(403)
+    if request.args.get("node_uuid", g.node_uuids[node]) != g.node_uuids[node]:
+        abort(409)
     g.node = node
     if node in g.managed:
         g.principal = g.principal[0], "admin"
 
 
-def live_status(node):
+def live_status(node, uid):
     try:
         value = json.loads((Path("/run/adm-live") / node / "snapshot.json").read_text())
-        if 0 <= time.time() - value["at_us"] / SECOND <= 10:
+        if value.get("node_uuid") == uid and 0 <= time.time() - value["at_us"] / SECOND <= 10:
             return "在线" if value["writer"]["db"] == "ok" else "写入异常"
     except (ValueError, OSError, KeyError, TypeError):
         pass
     return "离线"
 
 
-def node_totals(node, f, admin):
+def node_totals(node, f, admin, instance):
     """Use verified ownership only. A personal grant is a read right, not proof of ownership."""
     with connect("report", node=node, autocommit=True) as db, db.cursor() as cur:
         clause = (
             ""
             if admin
             else """AND EXISTS(SELECT 1 FROM portal_grant p
-            WHERE p.node_id=%s AND p.identity_id=i.id AND p.account=%s)"""
+            WHERE p.node_uuid=%s AND p.identity_id=i.id AND p.account=%s)"""
         )
         cur.execute(
             """SELECT i.id,i.uid,i.name,o.subject FROM identity i LEFT JOIN identity_owner o
-            ON o.node_id=%s AND o.identity_id=i.id WHERE i.first_us<%s AND i.last_us>=%s """
+            ON o.node_uuid=%s AND o.identity_id=i.id WHERE i.first_us<%s AND i.last_us>=%s """
             + clause,
-            [node, f.stop, f.start] + ([] if admin else [node, g.principal[0]]),
+            [instance, f.stop, f.start] + ([] if admin else [instance, g.principal[0]]),
         )
         ids = {
             k: (uid, name, sub)
@@ -133,7 +137,7 @@ def node_totals(node, f, admin):
         observed = bool(cur.fetchone()[0])
     groups = {}
     for key, (uid, name, subject) in ids.items():
-        owner = subject or f"{node}:{key}"
+        owner = subject or f"{instance}:{key}"
         row = groups.setdefault(
             owner,
             dict(
@@ -227,11 +231,11 @@ def setup(app):
                 return jsonify(state="disabled" if status else "unlinked")
             account = status[1]
             cur.execute(
-                """SELECT DISTINCT p.node_id FROM portal_grant p JOIN cluster_node n ON n.node_id=p.node_id
+                """SELECT DISTINCT p.node_id,p.node_uuid FROM portal_grant p JOIN cluster_node n ON n.instance_uuid=p.node_uuid
                 WHERE n.enabled AND p.account=%s""",
                 (account,),
             )
-            nodes = [r[0] for r in cur.fetchall() if r[0] in g.cube_scope]
+            nodes = {n: uid for n, uid in cur.fetchall() if n in g.cube_scope}
         g.principal = (account, "user")
         if not nodes:
             return jsonify(state="no_nodes")
@@ -247,7 +251,7 @@ def setup(app):
                 [
                     (node, row)
                     for node in nodes
-                    for row in node_totals(node, f, False)
+                    for row in node_totals(node, f, False, nodes[node])
                     if row["owner"] == sub
                 ]
             )
@@ -274,7 +278,7 @@ def setup(app):
         if response is not None:
             return response
         nodes = visible_nodes()
-        if not nodes:
+        if not nodes and not g.history:
             abort(403)
         if len(request.args.getlist("node")) > 1:
             abort(400)
@@ -299,7 +303,7 @@ def setup(app):
             details = [
                 (node, row)
                 for node in included
-                for row in node_totals(node, f, node in g.managed)
+                for row in node_totals(node, f, node in g.managed, g.node_uuids[node])
             ]
         finally:
             QUERY_SLOT.release()
@@ -318,6 +322,7 @@ def setup(app):
 
             return dict(
                 node=node,
+                node_uuid=", ".join(g.node_uuids[n] for n in node.split(", ")),
                 name=" / ".join(sorted(row["names"])),
                 uid=", ".join(sorted(row.get("uids", []))),
                 ref=row["owner"][:8]
@@ -340,9 +345,10 @@ def setup(app):
                     "开始",
                     "结束",
                     "节点",
+                    "节点 UUID",
                     "名称",
-                    "身份标识",
                     "UID",
+                    "身份标识",
                     "CPU 核小时",
                     "GPU 卡小时",
                     "RAM 峰值 GiB",
@@ -371,7 +377,9 @@ def setup(app):
             sort=order,
             totals=totals,
             records=records,
-            status={n: live_status(n) for n in included if n in g.managed},
+            node_uuids={n: g.node_uuids[n] for n in included},
+            status={n: "已移除" if n in g.retired_nodes else live_status(n, g.node_uuids[n])
+                    for n in included if n in g.managed},
         )
         if request.path.endswith("summary"):
             return jsonify(data)

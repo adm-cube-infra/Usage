@@ -7,4 +7,5 @@
 !deploy/
 !deploy/wheels/
 !deploy/wheels/**
-!deploy/wheels.sha256
+!deploy/wheels.*.sha256
+!deploy/wheelhouse.py

@@ -25,6 +25,7 @@ database:
   buffer_pool_mib: 384
 cube:
   enabled: true
+  instance: ""  # 门户接入配置的 instance，部署前填写
   client: usage
   issuer_slug: usage
   account_namespace: ""  # 仅同一目录迁址时保留首次部署的完整 issuer
@@ -36,6 +37,7 @@ cube:
   binding_token_file: ""
 collector:
   node: c1
+  node_uuid: ""  # 默认读取节点上的 /etc/cube-node-uuid
   local_port: 14336
   db_host: 127.0.0.1
   interval: 1.0

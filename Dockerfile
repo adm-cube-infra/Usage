@@ -3,9 +3,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY requirements-web.txt requirements-constraints.txt ./
 RUN --mount=type=bind,source=deploy,target=/deps,ro \
-    if find /deps/wheels -name '*.whl' -print -quit | grep -q .; then \
-        (cd /deps/wheels && sha256sum -c /deps/wheels.sha256) && \
-        pip install --no-index --find-links=/deps/wheels --no-cache-dir -c requirements-constraints.txt -r requirements-web.txt; \
+    if find /deps/wheels -mindepth 1 ! -name .keep -print -quit | grep -q .; then \
+        python /deps/wheelhouse.py verify /deps/wheels && \
+        pip install --no-index --only-binary=:all: --find-links=/deps/wheels --no-cache-dir -c requirements-constraints.txt -r requirements-web.txt; \
     else \
         pip install --timeout 12 --retries 2 --no-cache-dir -c requirements-constraints.txt -r requirements-web.txt; \
     fi

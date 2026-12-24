@@ -32,6 +32,7 @@ class ClusterGpuTest(unittest.TestCase):
         hour = 3600 * SECOND
         period = make_dataclass("Period", ["start", "stop", "users"])(0, hour, ())
         nodes = {}
+        instances = {'c1':'92c2ac0c-dfac-4f3e-87ad-0ad62bb300ed', 'c2':'cf7670f0-05b3-4071-8702-201d8828cd75'}
         for node, login, uid, cards in (
             ("c1", "helium", 5001, 1),
             ("c2", "neon", 10002, 2),
@@ -43,12 +44,12 @@ class ClusterGpuTest(unittest.TestCase):
             nodes[node] = db
             db.executescript("""
                 CREATE TABLE identity(id,uid,name,first_us,last_us);
-                CREATE TABLE identity_owner(node_id,identity_id,subject);
+                CREATE TABLE identity_owner(node_uuid,identity_id,subject);
                 CREATE TABLE metric(identity_id,metric_type,device_id,integral,high_value,bucket_us,span_us);
                 CREATE TABLE provider_health(provider,covered_us,bucket_us,span_us);
             """)
             db.execute("INSERT INTO identity VALUES ('x',?,?,0,?)", (uid, login, hour))
-            db.execute("INSERT INTO identity_owner VALUES (?,'x','person')", (node,))
+            db.execute("INSERT INTO identity_owner VALUES (?,'x','person')", (instances[node],))
             for device in range(cards):
                 for metric in (Metric.GPU_OCCUPIED, Metric.GPU_BUSY, Metric.GPU_SM):
                     db.execute(
@@ -70,7 +71,7 @@ class ClusterGpuTest(unittest.TestCase):
             patch.object(cluster, "connect", connect),
             patch.object(cluster, "session_index", return_value={}),
         ):
-            rows = [(n, cluster.node_totals(n, period, True)[0]) for n in nodes]
+            rows = [(n, cluster.node_totals(n, period, True, instances[n])[0]) for n in nodes]
             self.assertEqual([r["gpu"] for _, r in rows], [hour, 2 * hour])
             (combined,) = cluster.aggregate(rows)
             self.assertEqual(combined["names"], {"helium", "neon"})
@@ -79,4 +80,4 @@ class ClusterGpuTest(unittest.TestCase):
             nodes["c1"].execute(
                 "DELETE FROM metric WHERE metric_type=?", (Metric.GPU_OCCUPIED,)
             )
-            self.assertIsNone(cluster.node_totals("c1", period, True)[0]["gpu"])
+            self.assertIsNone(cluster.node_totals("c1", period, True, instances["c1"])[0]["gpu"])

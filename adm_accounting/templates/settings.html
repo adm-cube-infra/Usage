@@ -29,17 +29,14 @@
 </section><section data-pane="nodes" data-label="计算节点">
 <h2>计算节点</h2>
 <p class="secondary">新节点配置采集后再启用。停用会暂停入库，保留历史数据。</p>
-{% for node,label,enabled,version in nodes %}
+{% for node,label,enabled,version,uuid,retired in nodes %}
 <form class="panel actions" method="post">
 <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="node">
 <input type="hidden" name="node" value="{{ node }}"><input type="hidden" name="version" value="{{ version }}">
-<strong>{{ node }}</strong><label>显示名称<input name="label" value="{{ label }}" required maxlength="80"></label>
-<label class="check"><input type="checkbox" name="enabled" value="1" {% if enabled %}checked{% endif %}>启用</label><button>保存节点</button>
+<input type="hidden" name="node_uuid" value="{{ uuid }}">
+<strong>{{ node }}</strong><code>{{ uuid }}</code>{% if retired %}<span>{{ label }} · 已移除</span>{% else %}<label>显示名称<input name="label" value="{{ label }}" required maxlength="80"></label>
+<label class="check"><input type="checkbox" name="enabled" value="1" {% if enabled %}checked{% endif %}>启用</label><button>保存节点</button>{% endif %}
 </form>{% endfor %}
-<form class="panel actions" method="post">
-<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="node">
-<label>节点标识<input name="node" required pattern="[a-z][a-z0-9]{0,15}" placeholder="c3"></label>
-<label>显示名称<input name="label" required maxlength="80"></label><button>登记节点</button></form>
 </section><section data-pane="accounts" data-label="账户授权">
 <h2>账户与计算记录</h2>
 <p class="secondary">保存授权后，该账号需重新登录 Usage。</p>

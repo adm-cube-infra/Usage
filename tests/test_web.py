@@ -27,6 +27,7 @@ class ReportTest(unittest.TestCase):
         self.enterContext(Flask(__name__).app_context())
         g.node = "c1"
         g.nodes = {"c1": "Lab-Compute-1"}
+        g.node_uuids = {"c1": "92c2ac0c-dfac-4f3e-87ad-0ad62bb300ed"}
 
     zone = ZoneInfo("Asia/Shanghai")
 
@@ -118,7 +119,7 @@ class AccessTest(unittest.TestCase):
         connect = self.enterContext(patch("adm_accounting.cluster.connect"))
         db = connect.return_value.__enter__.return_value
         cur = db.cursor.return_value.__enter__.return_value
-        cur.fetchall.return_value = [("c1", "Lab-Compute-1")]
+        cur.fetchall.return_value = [("c1", "Lab-Compute-1", "92c2ac0c-dfac-4f3e-87ad-0ad62bb300ed", 0)]
 
 
     def test_ledger_default_excludes_root_and_star_but_allows_manual_selection(self):
@@ -238,6 +239,9 @@ class AccessTest(unittest.TestCase):
               patch("adm_accounting.web.choices", return_value=({}, {})),
               patch("adm_accounting.web.history_rows", side_effect=fake_rows)):
             first = client.get("/report/", query_string=query).get_data(as_text=True)
+            self.assertNotIn('name="metric" value="gpu"', first)
+            self.assertNotIn('<option value="devices"', first)
+            self.assertIn('name="metric" value="cpu"', first)
             self.assertIn('aria-current="page">1', first)
             self.assertIn('aria-label="第 2 页"', first)
             self.assertIn('aria-label="第 3 页"', first)
@@ -325,6 +329,7 @@ class AccessTest(unittest.TestCase):
                     book = load_workbook(io.BytesIO(response.data))
                     self.addCleanup(book.close)
                     lines = list(book["台账"].values)
+                self.assertTrue(any(line[:2] in (["节点 UUID", "92c2ac0c-dfac-4f3e-87ad-0ad62bb300ed"], ("节点 UUID", "92c2ac0c-dfac-4f3e-87ad-0ad62bb300ed")) for line in lines))
                 columns = next(line for line in lines if "cron RAM 估算平均 GiB" in line)
                 record = next(line for line in lines if line and line[0] == "test-user")
                 self.assertEqual(float(record[columns.index("cron RAM 估算平均 GiB")]), 1)
@@ -411,7 +416,7 @@ class AccessTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             snapshot = Path(temp) / "c1" / "snapshot.json"
             snapshot.parent.mkdir()
-            snapshot.write_text('{"at_us": 100, "live": {}, "providers": {}}')
+            snapshot.write_text('{"node_uuid": "92c2ac0c-dfac-4f3e-87ad-0ad62bb300ed", "at_us": 100, "live": {}, "providers": {}}')
             csrf_key = Path(temp) / "csrf"
             csrf_key.write_text("isolated-test-key")
             with (patch.dict("os.environ", {"ADM_CSRF_FILE": str(csrf_key)}),

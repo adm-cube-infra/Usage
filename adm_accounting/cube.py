@@ -82,7 +82,10 @@ def external_role(issuer, subject):
         scope = set(filter(None, response.getheader("X-Cube-Usage-Scope", "").split(",")))
         with connect("portal", autocommit=True) as db, db.cursor() as cur:
             cur.execute("SELECT sources FROM cube_scope WHERE id=1")
-            g.cube_scope = scope.intersection(json.loads(cur.fetchone()[0]))
+            mapping = json.loads(cur.fetchone()[0])
+            cur.execute("SELECT node_id,instance_uuid FROM cluster_node WHERE NOT retired")
+            g.cube_scope = {n for n, uid in cur.fetchall()
+                            if n in scope and isinstance(mapping, dict) and mapping.get(n) == uid}
         g.managed = set(
             filter(None, response.getheader("X-Cube-Usage-Nodes", "").split(","))
         )
@@ -291,11 +294,11 @@ def settings(page):
 
     with connect("portal", autocommit=True) as db, db.cursor() as cur:
         cur.execute(
-            "SELECT node_id,label,enabled,generation FROM cluster_node ORDER BY node_id"
+            "SELECT node_id,label,enabled,generation,instance_uuid,retired FROM cluster_node ORDER BY retired,node_id"
         )
         nodes = [r for r in cur.fetchall() if "cube_scope" not in g or r[0] in g.cube_scope]
         cur.execute(
-            "SELECT node_id,id,uid,name,state,first_us,last_us FROM node_identity ORDER BY node_id,uid,first_us"
+            "SELECT node_id,id,uid,name,state,first_us,last_us FROM node_identity WHERE node_uuid IN (SELECT instance_uuid FROM cluster_node WHERE NOT retired) ORDER BY node_id,uid,first_us"
         )
         users = {r[0] + ":" + r[1]: r[2:] for r in cur.fetchall() if "cube_scope" not in g or r[0] in g.cube_scope}
     with connect("portal") as db, db.cursor() as cur:
@@ -373,8 +376,8 @@ def settings(page):
 def assigned():
     with connect("report", autocommit=True) as db, db.cursor() as cur:
         cur.execute(
-            "SELECT identity_id FROM portal_grant WHERE account=%s AND node_id=%s",
-            (g.principal[0], g.node),
+            "SELECT identity_id FROM portal_grant WHERE account=%s AND node_uuid=%s",
+            (g.principal[0], g.node_uuids[g.node]),
         )
         return {x[0] for x in cur.fetchall()}
 

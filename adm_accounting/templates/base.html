@@ -21,12 +21,12 @@
       {% set current = g.node or request.args.get('node') or (available|first) %}
       <nav class="top-nav" aria-label="工作台">
         <a href="/" {% if request.path=='/' %}aria-current="page"{% endif %}>工作台</a>
-        {% if available %}
+        {% if available and not g.history %}
         <a href="/cluster" {% if request.path=='/cluster' %}aria-current="page"{% endif %}>集群汇总</a>
         <a href="/report/?node={{ current }}&amp;metric=cpu&amp;metric=ram&amp;query=1" {% if request.path=='/report/' %}aria-current="page"{% endif %}>{{ '资源台账' if managed else '我的用量' }}</a>
         {% endif %}
-        {% if managed %}<a href="/monitor/?node={{ current if current in managed else managed|sort|first }}" {% if request.path=='/monitor/' %}aria-current="page"{% endif %}>实时监控</a>{% endif %}
-        {% if global_admin %}<a href="/settings" {% if settings %}aria-current="page"{% endif %}>管理员设置</a>{% endif %}
+        {% if managed and not g.history %}<a href="/monitor/?node={{ current if current in managed else managed|sort|first }}" {% if request.path=='/monitor/' %}aria-current="page"{% endif %}>实时监控</a>{% endif %}
+        {% if global_admin %}<a href="/cluster?history=1"{% if g.history %} aria-current="page"{% endif %}>节点历史</a><a href="/settings" {% if settings %}aria-current="page"{% endif %}>管理员设置</a>{% endif %}
       </nav>
       {% endif %}
       <div class="site-header-actions">

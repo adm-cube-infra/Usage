@@ -11,6 +11,7 @@ from flask import abort, request
 from . import auth
 from .cube import ISSUER
 from .database import connect
+from .instances import canonical
 
 
 def handle():
@@ -36,18 +37,32 @@ def dispatch(data, cur):
     op = data["op"]
     cur.execute("SELECT revision,run_id,sources FROM cube_scope WHERE id=1 FOR UPDATE")
     revision, run, raw = cur.fetchone()
-    sources = set(json.loads(raw))
+    prior = json.loads(raw)
+    # A pre-upgrade name-only scope confers no rights until Portal sends an authenticated mapping.
+    sources = prior if isinstance(prior, dict) else {}
     if op == "probe":
         return dict(client=data["client"])
     if op == "scope":
         version = data["revision"], data["run"]
         nodes = data["sources"]
+        mapping = data.get("node_uuids")
+        if not isinstance(mapping, dict) or not isinstance(nodes, list) or sorted(mapping) != nodes:
+            abort(409)
+        try:
+            if len(set(map(canonical, mapping.values()))) != len(mapping):
+                abort(409)
+        except ValueError:
+            abort(409)
         if (any(type(v) is not int for v in version) or not isinstance(nodes, list)
                 or not all(isinstance(n, str) and re.fullmatch(r"c[1-9][0-9]{0,2}", n) for n in nodes)
                 or nodes != sorted(set(nodes)) or version < (revision, run)
-                or (version == (revision, run) and sources != set(nodes))):
+                or (version == (revision, run) and isinstance(prior, dict) and sources != mapping)):
             abort(409)
-        if version != (revision, run):
+        if version != (revision, run) or not isinstance(prior, dict):
+            cur.execute("SELECT node_id,instance_uuid,retired FROM cluster_node FOR SHARE")
+            for alias, uid, retired in cur.fetchall():
+                if alias in mapping and (retired or mapping[alias] != uid):
+                    abort(409)
             # Initial adoption also removes out-of-scope legacy grants.
             query = ("DELETE g FROM portal_grant g JOIN portal_account a ON a.name=g.account "
                      "WHERE a.issuer=%s")
@@ -55,7 +70,7 @@ def dispatch(data, cur):
                 query += " AND g.node_id NOT IN (" + ",".join(["%s"] * len(nodes)) + ")"
             cur.execute(query, (ISSUER, *nodes))
             cur.execute("UPDATE cube_scope SET revision=%s,run_id=%s,sources=%s WHERE id=1",
-                        (*version, json.dumps(nodes)))
+                        (*version, json.dumps(mapping)))
         return data
     if op != "list" and data.get("preview") is not True:
         tx = data.get("transaction", "")
@@ -79,7 +94,10 @@ def execute(data, cur, sources):
     if node is not None:
         if node not in sources:
             return dict(error="节点不在当前台账范围内")
-        cur.execute("SELECT enabled FROM cluster_node WHERE node_id=%s FOR UPDATE", (node,))
+        if data.get("node_uuid") != sources[node]:
+            return dict(error="计算节点 UUID 与授权范围不符")
+        cur.execute("SELECT enabled FROM cluster_node WHERE node_id=%s AND instance_uuid=%s AND NOT retired FOR UPDATE",
+                    (node, sources[node]))
         row = cur.fetchone()
         if not row or not row[0]:
             return dict(error="请先在台账启用该节点")
@@ -167,10 +185,10 @@ def perform(d, cur, sources):
         return dict(error="请先关联 Usage 账号，或使用 Cube ID 首次登录 Usage")
     cur.execute(
         """SELECT i.id,i.uid,i.name,i.state,i.first_us,i.last_us,o.subject,g.account
-        FROM node_identity i LEFT JOIN identity_owner o ON o.node_id=i.node_id AND o.identity_id=i.id
-        LEFT JOIN portal_grant g ON g.node_id=i.node_id AND g.identity_id=i.id AND g.account=%s
-        WHERE i.node_id=%s ORDER BY i.uid,i.id""",
-        (target, node),
+        FROM node_identity i LEFT JOIN identity_owner o ON o.node_uuid=i.node_uuid AND o.identity_id=i.id
+        LEFT JOIN portal_grant g ON g.node_uuid=i.node_uuid AND g.identity_id=i.id AND g.account=%s
+        WHERE i.node_uuid=%s ORDER BY i.uid,i.id""",
+        (target, sources[node]),
     )
     rows = []
     for key, number, name, status, first, last, owner, grant in cur.fetchall():
@@ -180,6 +198,7 @@ def perform(d, cur, sources):
         rows.append(
             dict(
                 id=key,
+                node_uuid=sources[node],
                 label=f"{name} · UID {number} · {status} · {key}",
                 state=state,
                 first=int(first or 0) // 1000000,

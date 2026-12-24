@@ -5,7 +5,8 @@ from datetime import datetime, timezone
 from uuid import UUID
 import json, os, subprocess, sys, re
 from bootstrap_db import mysql
-from cluster_schema import FACTS
+from cluster_schema import FACTS, assert_binding
+from instance_guard import require_site
 from topology import load, legacy
 
 os.umask(0o077)
@@ -18,6 +19,9 @@ if (
 ):
     sys.exit("Refusing to replace a published or unknown target")
 nodes = load()
+require_site(mysql)
+for key, row in nodes.items():
+    assert_binding(key, row["instance"])
 sources = legacy(nodes)
 if not sources or 1 not in sources.values() or set(sources) != set(nodes):
     sys.exit(
@@ -104,9 +108,10 @@ sql.append(
 checks = []
 for node, n in sources.items():
     src = f"import_{node}"
+    uid_key = nodes[node]["instance"]
     for table in FACTS:
         sql.append(
-            f"INSERT INTO node_{table} SELECT '{node}',t.* FROM {src}.{table} t;"
+            f"INSERT INTO node_{table} SELECT '{node}','{uid_key}',t.* FROM {src}.{table} t;"
         )
         cols = [
             line.split("\t")[0]
@@ -122,7 +127,7 @@ for node, n in sources.items():
         IF(issuer IS NULL,NULL,'https://192.0.2.229/application/o/usage/'),subject,display_name
         FROM {src}.portal_account AS s ON DUPLICATE KEY UPDATE
         enabled=portal_account.enabled AND s.enabled,generation=GREATEST(portal_account.generation,s.generation);
-        INSERT INTO portal_grant SELECT '{node}',account,identity_id FROM {src}.portal_grant;""")
+        INSERT INTO portal_grant(node_id,account,identity_id) SELECT '{node}',account,identity_id FROM {src}.portal_grant;""")
     for row in mysql(
         f"SELECT id,uid,name,first_us,last_us FROM {src}.identity"
     ).splitlines():
@@ -132,7 +137,7 @@ for node, n in sources.items():
             [
                 m
                 for m in mapping
-                if m["node"] == nodes[node]["label"]
+                if m["node_uuid"] == uid_key
                 and m["uid"] == int(uid)
                 and m["user"] == name
             ],
@@ -152,7 +157,7 @@ for node, n in sources.items():
         if not spans[0]["cube_id"]:
             continue
         sql.append(
-            f"INSERT INTO identity_owner VALUES ('{node}','{ident}','{UUID(spans[0]['cube_id'])}');"
+            f"INSERT INTO identity_owner(node_id,identity_id,subject) VALUES ('{node}','{ident}','{UUID(spans[0]['cube_id'])}');"
         )
 sql.append("COMMIT;")
 mysql("\n".join(sql))

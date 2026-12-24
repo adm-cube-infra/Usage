@@ -7,12 +7,14 @@ from adm_accounting.cluster import live_status
 from adm_accounting.database import connect
 import json
 
-for i, password in json.loads(sys.stdin.readline()).items():
+for i, (password, uid) in json.loads(sys.stdin.readline()).items():
     conn = pymysql.connect(
         host="db", user="adm_collector_" + i, password=password, database="accounting"
     )
+    with conn.cursor() as c:
+        c.execute("SET @cube_node_uuid=%s",(uid,))
     alias = "sample" + str(i)
-    data = dict(
+    data = dict(node_uuid=uid,
         identities=[[ident, 7878, alias, now, now, "active"]],
         names=[[ident, now, alias]],
         config=[ident, now, "{}"],
@@ -43,5 +45,5 @@ for i, password in json.loads(sys.stdin.readline()).items():
         with connect(role, node=i) as db, db.cursor() as c:
             c.execute("select name from identity where id=%s", (ident,))
             assert c.fetchall() == ((alias,),)
-    assert live_status(i) == "在线", i
+    assert live_status(i, uid) == "在线", i
     print(i, "report, monitor, live snapshot passed")

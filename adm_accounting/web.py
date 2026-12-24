@@ -308,6 +308,7 @@ def report_metadata(f, personal=False):
     end_day, end_clock = local_string(f.stop, f.zone).split()
     return [
         ("服务器", g.nodes[g.node]),
+        ("节点 UUID", g.node_uuids[g.node]),
         ("生成时间", datetime.now(f.zone).isoformat(timespec="seconds")),
         ("开始日期", start_day),
         ("开始时间（含）", start_clock),
@@ -449,10 +450,10 @@ def add_report(app, zone):
             granularities=GRANULARITIES,
             scopes={"users": "我的资源用量", "login": "我的登录统计"}
             if personal
-            else SCOPES,
+            else {k:v for k,v in SCOPES.items() if devices or k not in ("gpu","devices")},
             metrics={k: OPTIONS[k] for k in ("cpu", "ram", "login")}
             if personal
-            else OPTIONS,
+            else {k:v for k,v in OPTIONS.items() if devices or k not in GPU_METRICS},
             personal=personal,
             gpu_metrics=GPU_METRICS,
             gpu_scopes=GPU_SCOPES,
@@ -542,6 +543,8 @@ def add_monitor(app, zone):
             path = Path("/run/adm-live") / g.node / "snapshot.json"
             with path.open() as stream:
                 payload = json.load(stream)
+                if payload.get("node_uuid") != g.node_uuids[g.node]:
+                    raise ValueError("快照来自其他节点")
         except (OSError, ValueError):
             return jsonify(stale=True, reason="暂无采集器快照。"), 503
         stale_secs = int(os.environ.get("ADM_LIVE_STALE_SECONDS", "10"))
