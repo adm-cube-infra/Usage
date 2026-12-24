@@ -1,5 +1,7 @@
 # Cube Usage
 
+[GHCR 预构建镜像](Deploy.md#使用-ghcr-预构建镜像) 支持 Linux AMD64 和 ARM64，保留源码构建流程。
+
 Cube 接入支持按实例轮换凭据。使用固定的业务域名，轮换不改变实例 UUID。旧集群升级必须先核对节点映射、站点身份和原采集器队列。详见[部署和维护指南](Deploy.md)。
 
 [Cube 部署指南](Deploy.md) · 统一认证使用 `cube-main` 分支。[独立版](https://github.com/adm-cube-infra/Usage/tree/main) 单独维护。
