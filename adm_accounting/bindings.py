@@ -1,6 +1,7 @@
 """Instance-local account and node record links requested by Cube Portal."""
 
 import hmac
+import json
 import os
 import re
 from pathlib import Path
@@ -25,28 +26,73 @@ def handle():
     client = os.environ.get("CUBE_CLIENT")
     if not client or data.get("client") != client:
         abort(403)
-    node = data["node"]
-    if node is None:
-        ops = {"list", "bind", "freeze", "restore"}
-    else:
-        ops = {"list", "bind", "release"}
-    if data["op"] not in ops:
-        abort(400)
     with connect("portal") as db, db.cursor() as cur:
-        if node is not None:
-            cur.execute("SELECT enabled FROM cluster_node WHERE node_id=%s FOR UPDATE", (node,))
-            row = cur.fetchone()
-            if not row or not row[0]:
-                return dict(error="请先在台账启用该节点")
-        result = perform(data, cur)
-        if result.get("ok"):
-            db.commit()
-        else:
-            db.rollback()
+        result = dispatch(data, cur)
+        db.commit()
         return result
 
 
-def perform(d, cur):
+def dispatch(data, cur):
+    op = data["op"]
+    cur.execute("SELECT revision,run_id,sources FROM cube_scope WHERE id=1 FOR UPDATE")
+    revision, run, raw = cur.fetchone()
+    sources = set(json.loads(raw))
+    if op == "probe":
+        return dict(client=data["client"])
+    if op == "scope":
+        version = data["revision"], data["run"]
+        nodes = data["sources"]
+        if (any(type(v) is not int for v in version) or not isinstance(nodes, list)
+                or not all(isinstance(n, str) and re.fullmatch(r"c[1-9][0-9]{0,2}", n) for n in nodes)
+                or nodes != sorted(set(nodes)) or version < (revision, run)
+                or (version == (revision, run) and sources != set(nodes))):
+            abort(409)
+        if version != (revision, run):
+            # Initial adoption also removes out-of-scope legacy grants.
+            query = ("DELETE g FROM portal_grant g JOIN portal_account a ON a.name=g.account "
+                     "WHERE a.issuer=%s")
+            if nodes:
+                query += " AND g.node_id NOT IN (" + ",".join(["%s"] * len(nodes)) + ")"
+            cur.execute(query, (ISSUER, *nodes))
+            cur.execute("UPDATE cube_scope SET revision=%s,run_id=%s,sources=%s WHERE id=1",
+                        (*version, json.dumps(nodes)))
+        return data
+    if op != "list" and data.get("preview") is not True:
+        tx = data.get("transaction", "")
+        if not re.fullmatch("[0-9a-f]{32}", tx):
+            abort(400)
+        cur.execute("SELECT applied FROM cube_receipt WHERE tx=%s", (tx,))
+        previous = cur.fetchone()
+        if previous:
+            return dict(ok=bool(previous[0]), settled=True)
+        if op == "status":
+            result = dict(ok=False)
+        else:
+            result = execute(data, cur, sources)
+        cur.execute("INSERT INTO cube_receipt VALUES(%s,%s)", (tx, bool(result.get("ok"))))
+        return dict(result, settled=True)
+    return execute(data, cur, sources)
+
+
+def execute(data, cur, sources):
+    node = data["node"]
+    if node is not None:
+        if node not in sources:
+            return dict(error="节点不在当前台账范围内")
+        cur.execute("SELECT enabled FROM cluster_node WHERE node_id=%s FOR UPDATE", (node,))
+        row = cur.fetchone()
+        if not row or not row[0]:
+            return dict(error="请先在台账启用该节点")
+    if data["op"] != "list":
+        allowed = ({"free": ["bind"], "bound": ["freeze", "restore"], "frozen": ["bind", "restore"]}
+                   if node is None else {"free": ["bind"], "past": ["bind"], "record": ["release"]})
+        expected = data["expected"]
+        if expected["id"] != data["id"] or data["op"] not in allowed.get(expected["state"], []):
+            return dict(error="身份操作与预览不符")
+    return perform(data, cur, sources)
+
+
+def perform(d, cur, sources):
     uid = d["uid"]
     op = d["op"]
     cur.execute("""SELECT name,issuer,subject,enabled,generation,role FROM portal_account
@@ -79,6 +125,8 @@ def perform(d, cur):
             (name,),
         )
         grants = cur.fetchall()
+        if op == "bind" and any(node_id not in sources for node_id, _ in grants):
+            return dict(error="请先清理独立账号中超出台账范围的授权")
         plan = [
             f"清理 {sessions} 个台账会话",
             f"{'保留' if op == 'bind' else '移除'} {len(grants)} 项记录查询授权。保留采集数据和历史归属。",

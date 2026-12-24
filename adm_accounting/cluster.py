@@ -16,6 +16,8 @@ from .report import Filters, session_index, DEFAULT_EXCLUDED_USERS
 
 def change_node(cur):
     node = request.form.get("node", "")
+    if "cube_scope" in g and node not in g.cube_scope:
+        abort(403)
     label = request.form.get("label", "").strip()
     if not re.fullmatch("[a-z][a-z0-9]{0,15}", node) or not 1 <= len(label) <= 80:
         raise ValueError(
@@ -50,7 +52,7 @@ def visible_nodes():
         cur.execute(
             "SELECT node_id,label FROM cluster_node WHERE enabled ORDER BY node_id"
         )
-        nodes = dict(cur.fetchall())
+        nodes = {k: v for k, v in cur.fetchall() if "cube_scope" not in g or k in g.cube_scope}
         if g.principal[1] == "admin":
             g.managed = set(nodes)
             return nodes
@@ -229,7 +231,7 @@ def setup(app):
                 WHERE n.enabled AND p.account=%s""",
                 (account,),
             )
-            nodes = [r[0] for r in cur.fetchall()]
+            nodes = [r[0] for r in cur.fetchall() if r[0] in g.cube_scope]
         g.principal = (account, "user")
         if not nodes:
             return jsonify(state="no_nodes")

@@ -1,10 +1,20 @@
 # Cube Usage
 
+[Cube 部署指南](Deploy.md) · 统一认证使用 `cube-main` 分支。[独立版](https://github.com/adm-cube-infra/Usage/tree/main) 单独维护。
+
 ## Cube 版本说明
 
 成员通过 Cube ID 登录后，可以在同一工作台切换计算节点、查看个人用量并导出报表。节点管理员按获授权的范围查看统计，全局管理员可以跨节点汇总。
 
 不同节点上的 Linux 用户名和 UID 可以不同。[Cube Portal](https://github.com/adm-cube-infra/Portal) 维护身份关联，Usage 按节点和账号归集历史用量。新增节点时，还需在目标机器上部署[采集器](adm_accounting/collector.py)。
+
+## 节点范围与历史归属
+
+台账可以先空载启动。超级管理员在 Portal 为每个实例选择指定计算节点，也可以自动纳入后续接入的计算节点。实际采集还需要配置数据库节点、转发链路并在目标机部署采集器。
+
+缩小范围后，对应节点的单独管理规则和记录共享会被清除，采样历史仍保留。再次纳入时应重新核对单独授权和共享。全局管理员覆盖实例当前范围内的节点。
+
+同一节点更换登录名后，历史记录可能按身份分段。按记录编号、原名、UID 和时间段核实归属，分别确认共享。已有部署按指南应用 [004_cube_scope.sql](db/migrations/004_cube_scope.sql)。
 
 ## 组件概览
 

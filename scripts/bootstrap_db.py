@@ -47,6 +47,8 @@ def main():
     grants = {
         "portal": {
             "portal_setting": "SELECT, UPDATE",
+            "cube_scope": "SELECT, UPDATE",
+            "cube_receipt": "SELECT, INSERT",
             "portal_grant": "SELECT, INSERT, DELETE",
             "portal_account": "SELECT, INSERT, UPDATE",
             "portal_session": "SELECT, INSERT, UPDATE, DELETE",

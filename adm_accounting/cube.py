@@ -77,6 +77,10 @@ def external_role(issuer, subject):
         public = PUBLIC_HOST and request.host == PUBLIC_HOST
         conn.request("GET", ("/usage/external/" if public else "/usage/") + subject)
         response = conn.getresponse()
+        scope = set(filter(None, response.getheader("X-Cube-Usage-Scope", "").split(",")))
+        with connect("portal", autocommit=True) as db, db.cursor() as cur:
+            cur.execute("SELECT sources FROM cube_scope WHERE id=1")
+            g.cube_scope = scope.intersection(json.loads(cur.fetchone()[0]))
         g.managed = set(
             filter(None, response.getheader("X-Cube-Usage-Nodes", "").split(","))
         )
@@ -248,6 +252,8 @@ def sync_status():
             return None
         rows = []
         for n,item in report["nodes"].items():
+            if "cube_scope" in g and n not in g.cube_scope:
+                continue
             online = item["online"] and now - item.get("seen", 0) < 16
             last = item["last_ok"]
             rows.append(
@@ -285,11 +291,11 @@ def settings(page):
         cur.execute(
             "SELECT node_id,label,enabled,generation FROM cluster_node ORDER BY node_id"
         )
-        nodes = cur.fetchall()
+        nodes = [r for r in cur.fetchall() if "cube_scope" not in g or r[0] in g.cube_scope]
         cur.execute(
             "SELECT node_id,id,uid,name,state,first_us,last_us FROM node_identity ORDER BY node_id,uid,first_us"
         )
-        users = {r[0] + ":" + r[1]: r[2:] for r in cur.fetchall()}
+        users = {r[0] + ":" + r[1]: r[2:] for r in cur.fetchall() if "cube_scope" not in g or r[0] in g.cube_scope}
     with connect("portal") as db, db.cursor() as cur:
         if request.method == "POST":
             auth.require_csrf()
@@ -328,6 +334,10 @@ def settings(page):
                     "UPDATE portal_account SET role=%s,enabled=%s,generation=generation+1 WHERE name=%s",
                     (role, request.form.get("enabled") == "1", target),
                 )
+                if "cube_scope" in g:
+                    cur.execute("SELECT node_id FROM portal_grant WHERE account=%s FOR UPDATE", (target,))
+                    if any(row[0] not in g.cube_scope for row in cur.fetchall()):
+                        abort(403)
                 cur.execute("DELETE FROM portal_grant WHERE account=%s", (target,))
                 if selected:
                     cur.executemany(
@@ -344,7 +354,7 @@ def settings(page):
         )
         accounts = cur.fetchall()
         cur.execute("SELECT account,CONCAT(node_id,':',identity_id) FROM portal_grant")
-        grants = set(cur.fetchall())
+        grants = {r for r in cur.fetchall() if "cube_scope" not in g or r[1].split(":")[0] in g.cube_scope}
     return page(
         "settings.html",
         sync=sync_status(),
