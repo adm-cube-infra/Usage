@@ -20,7 +20,7 @@ class Cursor:
 
     def execute(self, sql, args):
         # Equivalent SQLite JSON expansion for the MySQL JSON_TABLE join.
-        sql = re.sub(r"JSON_TABLE\(z.identity_ids,.*?\) j ON TRUE",
+        sql = re.sub(r"JSON_TABLE\(CAST\(z.identity_ids AS JSON\),.*?\) j ON TRUE",
                      "json_each(z.identity_ids) j ON TRUE", sql, flags=re.S)
         self.rows = self.db.execute(sql.replace("j.identity_id", "j.value").replace("%s", "?"), args)
 
