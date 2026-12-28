@@ -1,6 +1,6 @@
 # Cube Usage 独立域名部署
 
-如果已从门户下载 `config.yaml`，按[Cube Toolkit 业务机指南](https://github.com/adm-cube-infra/Toolkit/blob/main/Web.md)部署。以下步骤供手工维护 Compose 的站点使用。
+本页用于手动部署。使用统一工具时，请按[Cube Toolkit 指南](https://github.com/adm-cube-infra/Toolkit/blob/main/docs/usage.md)操作。
 
 ## 使用 GHCR 预构建镜像
 
@@ -425,7 +425,7 @@ systemctl is-active cube-forward accounting-collector
 
 ### Compute 账号范围
 
-使用 Toolkit 时先更新 Usage 实例，再在每台计算节点切换到相同发行版并执行 `bin/up` 和 `bin/collect`。后者更新采集代码及服务环境中的 `ADM_COMPUTE_POLICY=1`。仅更新 Web 不会改变旧采集器的行为。
+通过 Toolkit 安装的实例请按[统一升级顺序](https://github.com/adm-cube-infra/Toolkit/blob/main/docs/upgrade.md)更新站点和计算节点。
 
 采集器约每 10 秒刷新一次身份。从本机 Compute 副本读取节点 UUID、账号启用状态和该节点的 SSH 授权，按 NSS 实际 UID 统计已关联账号。保留本地独立登录账号，跳过锁定占位账号和同机部署的 Toolkit 台账转发服务账号。禁用、归档或撤销该节点 SSH 后停止常规统计，已发现的残留任务在退出前仍计入实际用量。历史数据保留。很短的任务可能落在两次扫描之间。
 
