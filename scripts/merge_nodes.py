@@ -110,6 +110,9 @@ for node, n in sources.items():
     src = f"import_{node}"
     uid_key = nodes[node]["instance"]
     for table in FACTS:
+        if table == "zero_coverage" and not mysql(f"SHOW TABLES FROM {src} LIKE 'zero_coverage'"):
+            checks.append(f"SELECT '{node}', '{table}',0,COUNT(*),0 FROM node_zero_coverage WHERE node_id='{node}';")
+            continue
         sql.append(
             f"INSERT INTO node_{table} SELECT '{node}','{uid_key}',t.* FROM {src}.{table} t;"
         )

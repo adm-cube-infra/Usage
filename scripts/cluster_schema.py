@@ -4,12 +4,12 @@ import json
 import re
 from pathlib import Path
 
-from bootstrap_db import mysql
+from bootstrap_db import migrate, mysql
 from instance_guard import canonical, require_site
 
 FACTS = (
     "identity", "identity_name", "gpu_device", "gpu_capability", "login_session",
-    "collection_config", "applied_batch", "metric", "provider_health",
+    "collection_config", "applied_batch", "metric", "provider_health", "zero_coverage",
 )
 NODE = "SUBSTRING_INDEX(SUBSTRING_INDEX(USER(),'@',1),'_',-1)"
 UUID_TYPE = "CHAR(36) CHARACTER SET ascii COLLATE ascii_bin"
@@ -85,6 +85,9 @@ def schema(mapping=None):
     if mapping is not None:
         checked_mapping(mapping)
     require_site(mysql, adopt=mapping is not None)
+    if mapping is not None:
+        # Legacy adoption verifies the site before it can apply pending migrations.
+        migrate()
     mysql(f"""USE accounting;
     CREATE TABLE IF NOT EXISTS cluster_node (
         node_id {ALIAS} PRIMARY KEY, instance_uuid {UUID_TYPE} NOT NULL UNIQUE,
@@ -138,6 +141,9 @@ def schema(mapping=None):
     GRANT SELECT ON accounting.node_identity TO 'adm_portal'@'%';
     GRANT SELECT ON accounting.cluster_node TO 'adm_report'@'%';""")
     for row in mysql("SELECT User FROM mysql.user WHERE Host='%'").splitlines():
+        if re.fullmatch(r"adm_(report|monitor|collector)_[a-z][a-z0-9]{0,15}", row):
+            priv = "SELECT,INSERT" if row.startswith("adm_collector_") else "SELECT"
+            mysql(f"GRANT {priv} ON accounting.zero_coverage TO '{row}'@'%'")
         if re.fullmatch(r"adm_(portal|report|monitor)(_[a-z][a-z0-9]{0,15})?", row):
             mysql(f"GRANT SELECT ON accounting.cube_instance TO '{row}'@'%'")
         elif re.fullmatch(r"adm_collector_[a-z][a-z0-9]{0,15}", row):

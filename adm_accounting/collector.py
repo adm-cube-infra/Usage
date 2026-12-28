@@ -12,11 +12,13 @@ from collections import defaultdict
 from pathlib import Path
 
 from .core import Aggregate, Flag, Metric, SECOND, WindowSchedule, distribute
+from .eligibility import eligible_uids
 from .gpu import GpuProcess, available, gpu_metrics
 from .host import (BOOT_ID, account_list, audit_processes, cron_cpu_delta, cron_usage,
-                   host_cpu, host_memory, mono_us, slices_for, wall_us)
+                   host_cpu, host_memory, mono_us, populated_uids, slices_for, wall_us)
 from .login import Login
 from .instances import node_uuid
+from .sparse import partition_facts
 from .store import Spool, SpoolFull, Writer, revision, stable_json
 
 LOG = logging.getLogger(__name__)
@@ -62,6 +64,7 @@ class Sampler(threading.Thread):
 
 class Identities:
     def __init__(self, spool, config):
+        self.config = config
         self.current = spool.read("identities", {})
         self.discover = config.get("discover_active_uids", False) is True
         self.included = set(map(str, config.get("include", [])))
@@ -70,13 +73,19 @@ class Identities:
         self.epochs = config.get("uid_epochs", {})
         self.names = []
 
-    def refresh(self, now, observed=()):
+    def refresh(self, now, observed=(), busy=()):
         candidates = None
         if self.discover:
             candidates = {int(k) for k, v in self.current.items() if v["state"] != "removed"}
             candidates.update(observed)
+            candidates.update(busy)
         active = account_list(self.included, self.excluded, candidates)
+        allowed = eligible_uids(self.config, active, set(busy).union(populated_uids()))
         for uid, entry in active.items():
+            if uid not in allowed:
+                # Eligibility can change independently of NSS identity or UID epoch.
+                # Retain historical bindings without extending the last observation.
+                continue
             old = self.current.get(str(uid))
             epoch = str(self.epochs.get(str(uid), "1"))
             same = old and old["epoch"] == epoch and old["state"] != "removed"
@@ -100,7 +109,7 @@ class Identities:
         for key, entry in self.current.items():
             if int(key) not in active:
                 entry["state"] = "removed"
-        return {int(uid): item["id"] for uid, item in self.current.items() if item["state"] != "removed"}
+        return {int(uid): item["id"] for uid, item in self.current.items() if int(uid) in allowed and item["state"] != "removed"}
 
     def rows(self):
         return [(r["id"], r["uid"], r["name"], r["first"], r["last"], r["state"])
@@ -202,6 +211,17 @@ class Collector:
     def health_row(self, bucket, span, name):
         return self.health[bucket, span, name]
 
+    def refresh_users(self, now, observed=()):
+        busy = set()
+        if "audit" in self.providers and 0 <= mono_us() - self.outside_checked <= 3 * self.providers["audit"].interval * SECOND:
+            busy.update(self.outside)
+        for name in ("nvidia", "metax"):
+            snapshot = self.live.get(name)
+            if snapshot and 0 <= now - snapshot["at_us"] <= 3 * self.providers[name].interval * SECOND:
+                busy.update(row["uid"] for dev in snapshot["devices"] for row in dev["processes"]
+                            if row.get("uid") is not None)
+        self.identities = self.users.refresh(now, observed, busy)
+
     def ingest(self, name, observation):
         end, monotonic, elapsed, data, error = observation
         previous = self.previous.get(name)
@@ -230,7 +250,7 @@ class Collector:
             if self.users.discover:
                 missing = {row["uid"] for row in data.values()} - self.identities.keys()
                 if missing:
-                    self.identities = self.users.refresh(end, missing)
+                    self.refresh_users(end, missing)
             self.reconcile(data, end)
         samples = self.facts_for(name, data, end, previous)
         if not previous or previous[4]:
@@ -431,7 +451,9 @@ class Collector:
                   for (bucket, span, provider), values in self.health.items() if final(bucket)]
         if not (facts or health):
             return
-        if self.persist({"facts": facts, "health": health}, 0 if force else through):
+        facts, coverage = partition_facts(facts)
+        payload = {"facts": facts, "zero_coverage": coverage, "health": health}
+        if self.persist(payload, 0 if force else through):
             self.facts = {key: val for key, val in self.facts.items() if not final(key[0])}
             self.health = defaultdict(lambda: [0, 0, 0, 0, 0],
                                       {key: val for key, val in self.health.items() if not final(key[0])})
@@ -454,7 +476,7 @@ class Collector:
             "at_us": now, "started_us": self.started, "live": self.live, "providers": self.status,
             "users": [dict(id=r[0], uid=r[1], name=r[2], state=r[5], online=r[0] in self.logged_in,
                            outside_processes=self.outside.get(r[1], 0))
-                      for r in self.users.rows() if r[5] != "removed"],
+                      for r in self.users.rows() if r[1] in self.identities],
             "writer": self.writer.status, "spool": self.spool.status(), "spool_errors": self.dropped,
         }
         with temp.open("w") as fd:
@@ -474,7 +496,7 @@ class Collector:
                 now = wall_us()
                 monotonic = mono_us()
                 if monotonic >= scan_at:
-                    self.identities = self.users.refresh(now, self.outside)
+                    self.refresh_users(now)
                     scan_at = monotonic + 10 * SECOND
                 for name, sampler in self.providers.items():
                     try:

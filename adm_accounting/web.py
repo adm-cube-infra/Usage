@@ -30,6 +30,7 @@ from . import auth, cube
 from flask import g
 from .core import GIB, SECOND, Metric
 from .database import connect
+from .sparse import OBSERVATIONS
 from .report import (
     CSV_LIMIT,
     GPU_METRICS,
@@ -582,8 +583,8 @@ def add_monitor(app, zone):
             if not uid and metric in {"ram_legacy", "cron_ram", "sm", "exclusive"}:
                 return jsonify(points=[])
             cur.execute(
-                """SELECT /*+ MAX_EXECUTION_TIME(8000) */ bucket_us DIV %s AS k,
-                SUM(integral),SUM(valid_us) FROM metric WHERE bucket_us >= %s AND bucket_us < %s
+                f"""SELECT /*+ MAX_EXECUTION_TIME(8000) */ bucket_us DIV %s AS k,
+                SUM(integral),SUM(valid_us) FROM {OBSERVATIONS if uid else "metric"} AS m WHERE bucket_us >= %s AND bucket_us < %s
                 AND identity_id=%s AND device_id=%s AND metric_type=%s GROUP BY k ORDER BY k""",
                 (cadence, epoch(start), epoch(stop), uid, device, int(kind)),
             )

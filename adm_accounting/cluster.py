@@ -11,6 +11,7 @@ from flask import abort, g, request, render_template, jsonify, Response
 from . import auth
 from .core import SECOND, union_duration
 from .database import connect
+from .sparse import OBSERVATIONS
 from .report import Filters, session_index, DEFAULT_EXCLUDED_USERS
 
 
@@ -122,7 +123,7 @@ def node_totals(node, f, admin, instance):
             SUM(IF(metric_type=1 AND device_id='',integral,NULL)),
             SUM(IF(metric_type=7 AND device_id<>'',integral,NULL)),
             MAX(IF(metric_type=14 AND device_id='',high_value,NULL))
-            FROM metric WHERE bucket_us>=%s AND bucket_us<%s AND bucket_us+span_us<=%s
+            FROM {OBSERVATIONS} AS m WHERE bucket_us>=%s AND bucket_us<%s AND bucket_us+span_us<=%s
             AND identity_id IN ({slots}) AND metric_type IN (1,7,14) GROUP BY identity_id""",
             [f.start, f.stop, f.stop, *ids],
         )

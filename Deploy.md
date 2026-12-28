@@ -339,12 +339,18 @@ journalctl -u accounting-collector -u cube-forward -n 25 --no-pager
 
 已有集群升级见下节。重建 Web 和接收端，检查 `iam-bindings` 挂载，恢复推送前确认首次同步的范围。范围外的 Cube 账号记录共享将清除，历史归属、独立账号及采集不变。重新加入需要重新共享。用成员、单节点管理员、台账全局管理员分别核对页面、导出、监控和个人汇总。回滚前暂停推送，使用同一时间点的授权版本和业务库备份。
 
+### 已绑定 UUID 的集群启用稀疏零值
+
+备份后在维护窗口暂停采集与 Web，更新 `cluster/db/migrations`、`cluster/scripts` 和应用源码。在原集群目录加载原实例的 `.env`，依次执行 `python3 scripts/bootstrap_db.py`、`python3 scripts/cluster_schema.py`。迁移 `005_zero_coverage` 新建覆盖表，第二步建立节点隔离视图并补齐现有采集、报表和监控账号权限。先升级 Web 再启用新采集器。旧的非稀疏批次和待发队列可直接读取，无需改写历史。
+
+核对 `accounting.node_zero_coverage` 的新批次、节点 UUID 和覆盖时长。同一批次实测全零的用户指标应仅有覆盖记录，用户汇总与趋势仍显示零。检查未知 GPU 利用率留空、部分覆盖保留质量标记及队列持续消化。旧版 Web 不能展开新覆盖记录，旧采集器也不能回放新格式队列。回退前停写并保留数据库与队列的一致备份，禁止直接用旧版清空待发批次。
+
 ## 8. 从已有集群升级至 UUID 版本
 
 以下步骤用于已应用 `004_cube_scope`、尚未绑定站点 UUID 的 Cube 集群。单机独立版保留原卷，先规划人工迁移。在门户安排维护，停止策略和接入变更。先在每台计算节点停止 `accounting-collector` 和 `cube-forward`，在站点目录执行 `docker compose stop web`。备份数据库、配置及各机的 `/var/lib/adm-accounting`。预留数据表改写和索引重建的空间。MySQL DDL 分步生效，失败时不要混用新旧程序和表结构。
 
 1. 核对旧节点的主机公钥、登记编号、历史记录以及门户内的 UUID。在 `applications.json` 每条记录加入相应的 `instance`。单独建立可信映射文件 `/root/verified-nodes.json`，格式为 `{"c1":"完整 UUID","c2":"完整 UUID"}`，覆盖数据库中所有曾用节点编号。若旧编号曾重复使用或来源无法确认，保留原始数据待核对，停止升级。程序不按 IP 或名称推断归属。
-2. 用同一版本的源码更新 `cluster/adm_accounting`、`cluster/scripts`、门户接收端和节点采集程序。按第 2 节在站点的 `config.yaml` 填写 `cube.instance`，在新目录渲染配置。复核保留旧客户端凭据、站点地址、容器和卷名。将新的 `CUBE_INSTANCE_UUID` 写入原 `.env`，将下面两项合并到原 `compose.cube.yaml` 的 `services.web` 下。
+2. 用同一版本的源码更新 `cluster/adm_accounting`、`cluster/scripts`、`cluster/db/migrations`、门户接收端和节点采集程序。按第 2 节在站点的 `config.yaml` 填写 `cube.instance`，在新目录渲染配置。复核保留旧客户端凭据、站点地址、容器和卷名。将新的 `CUBE_INSTANCE_UUID` 写入原 `.env`，将下面两项合并到原 `compose.cube.yaml` 的 `services.web` 下。
 
 ```yaml
 environment:
@@ -414,3 +420,11 @@ systemctl is-active cube-forward accounting-collector
 台账主机 W 使用[门户受限 SSH 通道](https://github.com/adm-cube-infra/Portal/blob/main/Deploy.md#异机-usage-的采集凭据与来源地址)接收维护操作。更新 W 上的 Portal 接收端 `site_keys.py` 与本仓库的 `cluster/scripts/node_lifecycle.py`，确认管理机 M 已登记 W 并固定其 SSH 主机密钥。台账清单、数据库和门户必须指向同一节点 UUID。每个计算节点只向一个站点写入，不要在 M 重复创建 W 已接管的采集账号。
 
 节点进入维护并在门户轮换凭据时，W 会更新相应转发公钥、采集密码和 MySQL 采集账号。待门户确认后再检查新采样。计算节点换 IP 时，管理机核验主机身份后通知 W 更新 `cluster/applications.json` 和 `/home/usageN/.ssh/authorized_keys` 的 `from=`。核对范围只包含新来源，保留原命令和端口限制。若操作中断，保留 W 的 `cN/secrets/writer-change.json`，恢复连通后从门户重试。脱离和归档仍通过原有站点通道执行。
+
+### Compute 账号范围
+
+使用 Toolkit 时先更新 Usage 实例，再在每台计算节点切换到相同发行版并执行 `bin/up` 和 `bin/collect`。后者更新采集代码及服务环境中的 `ADM_COMPUTE_POLICY=1`。仅更新 Web 不会改变旧采集器的行为。
+
+采集器约每 10 秒刷新一次身份。从本机 Compute 副本读取节点 UUID、账号启用状态和该节点的 SSH 授权，按 NSS 实际 UID 统计已关联账号。保留本地独立登录账号，跳过锁定占位账号。禁用、归档或撤销该节点 SSH 后停止常规统计，已发现的残留任务在退出前仍计入实际用量。历史数据保留。很短的任务可能落在两次扫描之间。
+
+若本地副本缺失或校验失败，采集器写入警告并仅保留本地账号和已识别任务，副本恢复后自动恢复筛选。无需在线查询 IAM。没有启用该环境变量的独立采集器沿用原选择规则。

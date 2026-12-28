@@ -175,6 +175,10 @@ def apply(connection, key, created, data):
                 cur.executemany("""INSERT INTO metric VALUES
                     (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                                 [(*row[:5], key, *row[5:]) for row in rows])
+            if rows := data.get("zero_coverage"):
+                cur.executemany("""INSERT INTO zero_coverage VALUES
+                    (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                                [(*row[:4], key, *row[4:7], stable_json(row[7])) for row in rows])
             if rows := data.get("health"):
                 cur.executemany("""INSERT INTO provider_health VALUES
                     (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",

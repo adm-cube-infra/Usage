@@ -1,5 +1,6 @@
 """GPU device and owner collisions across nodes, without a hardware dependency."""
 
+import re
 import sqlite3
 import unittest
 from contextlib import closing, nullcontext
@@ -18,7 +19,10 @@ class Cursor:
         self.db = db
 
     def execute(self, sql, args):
-        self.rows = self.db.execute(sql.replace("%s", "?"), args)
+        # Equivalent SQLite JSON expansion for the MySQL JSON_TABLE join.
+        sql = re.sub(r"JSON_TABLE\(z.identity_ids,.*?\) j ON TRUE",
+                     "json_each(z.identity_ids) j ON TRUE", sql, flags=re.S)
+        self.rows = self.db.execute(sql.replace("j.identity_id", "j.value").replace("%s", "?"), args)
 
     def fetchone(self):
         return self.rows.fetchone()
@@ -45,19 +49,24 @@ class ClusterGpuTest(unittest.TestCase):
             db.executescript("""
                 CREATE TABLE identity(id,uid,name,first_us,last_us);
                 CREATE TABLE identity_owner(node_uuid,identity_id,subject);
-                CREATE TABLE metric(identity_id,metric_type,device_id,integral,high_value,bucket_us,span_us);
+                CREATE TABLE metric(identity_id,metric_type,device_id,integral,high_value,bucket_us,span_us,
+                                    part,valid_us,low_value,observations,flags);
+                CREATE TABLE zero_coverage(bucket_us,span_us,device_id,metric_type,part,valid_us,
+                                           observations,flags,identity_ids);
                 CREATE TABLE provider_health(provider,covered_us,bucket_us,span_us);
             """)
             db.execute("INSERT INTO identity VALUES ('x',?,?,0,?)", (uid, login, hour))
             db.execute("INSERT INTO identity_owner VALUES (?,'x','person')", (instances[node],))
+            db.execute("""INSERT INTO zero_coverage VALUES (0,?,'',1,1,?,1,0,'["x"]')""",
+                       (hour, hour))
             for device in range(cards):
                 for metric in (Metric.GPU_OCCUPIED, Metric.GPU_BUSY, Metric.GPU_SM):
                     db.execute(
-                        "INSERT INTO metric VALUES ('x',?,?,?,1,0,?)",
+                        "INSERT INTO metric VALUES ('x',?,?,?,1,0,?,1,1,1,1,0)",
                         (metric, str(device), hour, hour),
                     )
             db.execute(
-                "INSERT INTO metric VALUES ('x',?,'0',?,1,?,?)",
+                "INSERT INTO metric VALUES ('x',?,'0',?,1,?,?,1,1,1,1,0)",
                 (Metric.GPU_OCCUPIED, hour, hour, hour),
             )
 
@@ -73,6 +82,8 @@ class ClusterGpuTest(unittest.TestCase):
         ):
             rows = [(n, cluster.node_totals(n, period, True, instances[n])[0]) for n in nodes]
             self.assertEqual([r["gpu"] for _, r in rows], [hour, 2 * hour])
+            self.assertEqual([r["cpu"] for _, r in rows], [0, 0])
+            self.assertEqual([r["ram"] for _, r in rows], [None, None])
             (combined,) = cluster.aggregate(rows)
             self.assertEqual(combined["names"], {"helium", "neon"})
             self.assertEqual(combined["uids"], {"5001", "10002"})

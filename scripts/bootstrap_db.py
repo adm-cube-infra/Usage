@@ -23,6 +23,20 @@ def mysql(sql):
     ).stdout
 
 
+def migrate():
+    done = set(mysql("SELECT version FROM accounting.schema_migration;").splitlines())
+    for path in sorted(Path("db/migrations").glob("[0-9]*.sql")):
+        if path.stem in done:
+            continue
+        if not re.fullmatch(r"[0-9]+_[a-z0-9_]+", path.stem):
+            raise ValueError("unexpected migration name")
+        mysql(
+            f"USE accounting;\n{path.read_text()}\n"
+            f"INSERT INTO schema_migration(version) VALUES ('{path.stem}');\n"
+        )
+        print("applied", path.stem)
+
+
 def main():
     if "CUBE_INSTANCE_UUID" in os.environ or Path("compose.cube.yaml").exists() and Path(".env").exists() and re.search(
         r"^CUBE_INSTANCE_UUID=", Path(".env").read_text(), re.M
@@ -36,17 +50,7 @@ def main():
             applied_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
         ) ENGINE=InnoDB;
     """)
-    done = set(mysql("SELECT version FROM accounting.schema_migration;").splitlines())
-    for path in sorted(Path("db/migrations").glob("[0-9]*.sql")):
-        if path.stem in done:
-            continue
-        if not re.fullmatch(r"[0-9]+_[a-z0-9_]+", path.stem):
-            raise ValueError("unexpected migration name")
-        mysql(
-            f"USE accounting;\n{path.read_text()}\n"
-            f"INSERT INTO schema_migration(version) VALUES ('{path.stem}');\n"
-        )
-        print("applied", path.stem)
+    migrate()
 
     directory = Path(os.environ.get("ADM_ETC", "/etc/adm-accounting")) / "secrets"
     grants = {
@@ -70,6 +74,7 @@ def main():
                     "gpu_capability",
                     "login_session",
                     "metric",
+                    "zero_coverage",
                     "provider_health",
                     "collection_config",
                 )
@@ -85,6 +90,7 @@ def main():
                     "gpu_device",
                     "gpu_capability",
                     "metric",
+                    "zero_coverage",
                     "provider_health",
                 )
             },

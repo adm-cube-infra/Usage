@@ -31,6 +31,17 @@ def active_uids():
             yield int(match[1])
 
 
+def populated_uids():
+    """An empty, lingering user slice is not evidence of a running process."""
+    for uid in active_uids():
+        try:
+            events = (CGROUP / f"user-{uid}.slice" / "cgroup.events").read_text()
+        except OSError:
+            continue
+        if "populated 1" in events.splitlines():
+            yield uid
+
+
 def account_list(include, exclude, observed=None):
     limits = {"UID_MIN": 1000, "UID_MAX": 60000}
     for line in Path("/etc/login.defs").read_text().splitlines():

@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from .core import GIB, SECOND, Flag, Metric, union_duration
 from .database import connect
+from .sparse import OBSERVATIONS
 
 GRANULARITIES = {"base": "基础桶", "hour": "小时", "day": "日", "week": "ISO 周",
                  "month": "月", "year": "年", "total": "区间汇总"}
@@ -416,10 +417,11 @@ def fact_query(cur, f, limit):
     if f.devices and f.scope != "users":
         filters.append(f"device_id IN ({placeholders(len(f.devices))})")
         args += list(f.devices)
+    source = "metric" if f.scope == "devices" else OBSERVATIONS
     args.append(limit)
     cur.execute(f"""SELECT /*+ MAX_EXECUTION_TIME({TX_LIMIT}) */ {group} AS k, {span} AS w,
         device_id,identity_id,metric_type,SUM(integral),SUM(valid_us),MIN(low_value),MAX(high_value),BIT_OR(flags)
-        FROM metric WHERE {' AND '.join(filters)} GROUP BY k,w,device_id,identity_id,metric_type
+        FROM {source} AS m WHERE {' AND '.join(filters)} GROUP BY k,w,device_id,identity_id,metric_type
         ORDER BY k,w,device_id,identity_id,metric_type LIMIT %s""", args)
     return cur.fetchall()
 
@@ -449,9 +451,9 @@ def gpu_rollups(cur, f, devices, limit):
           COALESCE(SUM(CASE WHEN m.metric_type={int(Metric.VRAM)} THEN m.integral END),0) AS vram_byte_us,
           SUM(CASE WHEN m.metric_type={int(Metric.GPU_OCCUPIED)} THEN CAST(m.valid_us AS SIGNED)
                    ELSE -CAST(m.valid_us AS SIGNED) END) AS missing_vram
-        FROM shared_parts p JOIN metric m
+        FROM shared_parts p JOIN {OBSERVATIONS} m
           ON m.bucket_us=p.bucket_us AND m.span_us=p.span_us AND m.part=p.part
-        WHERE m.device_id IN ({slots}) AND m.identity_id<>'' AND m.metric_type IN (%s,%s)
+        WHERE {where.replace("g.", "m.")} AND m.device_id IN ({slots}) AND m.identity_id<>'' AND m.metric_type IN (%s,%s)
         GROUP BY m.bucket_us,m.span_us,m.part,m.identity_id
     )
     SELECT /*+ MAX_EXECUTION_TIME({TX_LIMIT}) */ {group} AS k,{span} AS w,identity_id,
@@ -466,7 +468,7 @@ def gpu_rollups(cur, f, devices, limit):
           {user_filter}) AS observations
     GROUP BY k,w,identity_id ORDER BY k,w,identity_id LIMIT %s""",
                 [*window_args, *selected, int(Metric.GPU_KNOWN), providers.pop(), len(selected),
-                 *selected, int(Metric.GPU_OCCUPIED), int(Metric.VRAM), *period_args, *f.users, limit])
+                 *window_args, *selected, int(Metric.GPU_OCCUPIED), int(Metric.VRAM), *period_args, *f.users, limit])
     return {(k, w, uid): (occupied, covered, vram, vram_covered)
             for k, w, uid, occupied, covered, vram, vram_covered in cur.fetchall()}
 
