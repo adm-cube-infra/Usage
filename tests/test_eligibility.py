@@ -56,3 +56,12 @@ class Selection(unittest.TestCase):
     def test_independent(self):
         del os.environ["ADM_COMPUTE_POLICY"]
         self.assertEqual(self.selected(), set(self.entries))
+
+    def test_shared_host_stream_is_not_a_person(self):
+        name = "cu0123456789abcdefc1"
+        self.entries[59997] = SimpleNamespace(pw_name=name)
+        with e.PASSWD.open("a") as f:
+            f.write(f"{name}:x:59997:59997:01234567-89ab-cdef-abcd-0123456789ab:/home/{name}:/bin/sh\n")
+        self.assertEqual(self.selected(59997,1002), {1001,1003})
+        e.PASSWD.write_text(f"{name}:x:59997:59997::/home/{name}:/bin/sh\n")
+        self.assertIn(59997, self.selected())

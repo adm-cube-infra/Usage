@@ -3,6 +3,8 @@ import hashlib
 import json
 import logging
 import os
+import re
+from uuid import UUID
 from pathlib import Path
 
 POLICY = Path("/var/lib/cube-replica/active/policy")
@@ -33,10 +35,28 @@ def eligible_uids(config, candidates, busy):
     global _warning
     if os.getenv("ADM_COMPUTE_POLICY") != "1":
         return set(candidates)
-    files = {fields[0]: int(fields[2]) for fields in
-             (line.split(":") for line in PASSWD.read_text().splitlines())
-             if len(fields) == 7 and fields[2].isdigit()
-             and Path(fields[6]).name not in {"false", "nologin", "sync"}}
+    files = {}
+    service_uids = set()
+    for line in PASSWD.read_text().splitlines():
+        fields = line.split(":")
+        if len(fields) != 7 or not fields[2].isdigit():
+            continue
+        name, _, number, _, comment, home, shell = fields
+        uid = int(number)
+        if Path(shell).name in {"false", "nologin", "sync"}:
+            service_uids.add(uid)
+            continue
+        # Toolkit stream accounts use a real shell for the restricted SSH command.
+        # Never exclude independent people merely by name prefix or high UID.
+        if (50000 <= uid <= 59999 and shell == "/bin/sh" and home == "/home/" + name
+                and re.fullmatch(r"cu[0-9a-f]{16}c[1-9][0-9]{0,2}", name)):
+            try:
+                if UUID(comment).hex[:16] == name[2:18]:
+                    service_uids.add(uid)
+                    continue
+            except ValueError:
+                pass
+        files[name] = uid
     try:
         permitted = _permitted()
         _warning = False
@@ -47,4 +67,5 @@ def eligible_uids(config, candidates, busy):
             _warning = True
         permitted = set()
     return {uid for uid, entry in candidates.items()
-            if uid in busy or files.get(entry.pw_name) == uid or entry.pw_name in permitted}
+            if uid not in service_uids and (uid in busy or files.get(entry.pw_name) == uid
+                                            or entry.pw_name in permitted)}
