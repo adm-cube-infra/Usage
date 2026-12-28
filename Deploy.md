@@ -1,10 +1,8 @@
 # Cube Usage 独立域名部署
 
-本页用于手动部署。使用统一工具时，请按[Cube Toolkit 指南](https://github.com/adm-cube-infra/Toolkit/blob/main/docs/usage.md)操作。
-
 ## 使用 GHCR 预构建镜像
 
-Linux AMD64 和 ARM64 共用一个索引。Docker 在拉取时自动选择本机架构。Toolkit RC8 的[镜像锁](https://github.com/adm-cube-infra/Toolkit/blob/v0.1.0-rc.8/images.lock)选用 `v0.1.0-rc.9`，对应 [源码提交](https://github.com/adm-cube-infra/Usage/commit/26cf41333f6dcbfb728ef02acd88baea4fe0331c)。
+Linux AMD64 和 ARM64 共用一个索引。Docker 在拉取时自动选择本机架构。本文使用镜像版本 `v0.1.0-rc.9`，对应 [源码提交](https://github.com/adm-cube-infra/Usage/commit/26cf41333f6dcbfb728ef02acd88baea4fe0331c)。
 
 按下文完成实例登记、配置和数据库初始化。跳过构建 Web 镜像的步骤，在 cluster/compose.yaml 的 web 服务使用表中完整摘要替换原 image 值，使用 docker compose up -d --no-build --pull never --wait web 启动。数据库、采集器和转发服务的安装照常执行。源码升级时先还原本地 image 名称，避免给固定摘要构建新镜像。
 
@@ -306,7 +304,7 @@ fi
   fi
 ) 9>/run/cube-addresses.lock
 rm -r -- "$tmp"
-printf 'ADM_NODE_ID=%s\nADM_NODE_UUID=%s\nADM_DB_PORT=14336\n' "$n" "$node_uuid" >"$d/collector.env"
+printf 'ADM_NODE_ID=%s\nADM_NODE_UUID=%s\nADM_COMPUTE_POLICY=1\nADM_DB_PORT=14336\n' "$n" "$node_uuid" >"$d/collector.env"
 install -d -m755 /opt/adm-accounting/current /var/lib/adm-accounting/live
 cp -r collector/adm_accounting /opt/adm-accounting/current/
 python3 -m venv /opt/adm-accounting/current/.venv
@@ -425,8 +423,18 @@ systemctl is-active cube-forward accounting-collector
 
 ### Compute 账号范围
 
-通过 Toolkit 安装的实例请按[统一升级顺序](https://github.com/adm-cube-infra/Toolkit/blob/main/docs/upgrade.md)更新站点和计算节点。
+在接入 Compute 的节点，`accounting-collector.service` 读取 `/etc/adm-accounting/collector.env`。首次安装的命令已写入 `ADM_COMPUTE_POLICY=1`。升级时先完成数据库迁移并更新 Web，再更新各节点的采集程序。核对 `ADM_NODE_UUID` 与 `/etc/cube-node-uuid` 一致，本地策略副本已生效，再在原环境文件中设置该变量。保留原有节点和端口设置，避免重复定义。
 
-采集器约每 10 秒刷新一次身份。从本机 Compute 副本读取节点 UUID、账号启用状态和该节点的 SSH 授权，按 NSS 实际 UID 统计已关联账号。保留本地独立登录账号，跳过锁定占位账号和同机部署的 Toolkit 台账转发服务账号。禁用、归档或撤销该节点 SSH 后停止常规统计，已发现的残留任务在退出前仍计入实际用量。历史数据保留。很短的任务可能落在两次扫描之间。
+```bash
+test -s /var/lib/cube-replica/active/policy &&
+grep -Fx "ADM_NODE_UUID=$(cat /etc/cube-node-uuid)" /etc/adm-accounting/collector.env &&
+grep -Fx 'ADM_COMPUTE_POLICY=1' /etc/adm-accounting/collector.env &&
+systemctl restart accounting-collector &&
+systemctl is-active accounting-collector
+```
+
+用两个测试成员核对最新快照，分别授予和撤销该节点的 SSH 权限。等采集器刷新后检查记录变化，并确认本地独立用户仍被统计。
+
+采集器约每 10 秒刷新一次身份。从本机 Compute 副本读取节点 UUID、账号启用状态和该节点的 SSH 授权，按 NSS 实际 UID 统计已关联账号。保留本地独立登录账号，跳过锁定占位账号和同机部署的台账专用转发账号。禁用、归档或撤销该节点 SSH 后停止常规统计，已发现的残留任务在退出前仍计入实际用量。历史数据保留。很短的任务可能落在两次扫描之间。
 
 若本地副本缺失或校验失败，采集器写入警告并仅保留本地账号和已识别任务，副本恢复后自动恢复筛选。无需在线查询 IAM。没有启用该环境变量的独立采集器沿用原选择规则。
