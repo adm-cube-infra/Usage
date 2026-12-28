@@ -1,24 +1,26 @@
 # Cube Usage 独立域名部署
 
+如果已从门户下载 `config.yaml`，按[Cube Toolkit 业务机指南](https://github.com/adm-cube-infra/Toolkit/blob/main/Web.md)部署。以下步骤供手工维护 Compose 的站点使用。
+
 ## 使用 GHCR 预构建镜像
 
-Linux AMD64 和 ARM64 共用一个索引。Docker 在拉取时自动选择本机架构。发布版本为 `v0.1.0-rc.1`，对应 [源码提交](https://github.com/adm-cube-infra/Usage/commit/dd3a391f408a689c7ed5e52b6a061ca79a7b7ddd)。
+Linux AMD64 和 ARM64 共用一个索引。Docker 在拉取时自动选择本机架构。Toolkit RC8 的[镜像锁](https://github.com/adm-cube-infra/Toolkit/blob/v0.1.0-rc.8/images.lock)选用 `v0.1.0-rc.9`，对应 [源码提交](https://github.com/adm-cube-infra/Usage/commit/26cf41333f6dcbfb728ef02acd88baea4fe0331c)。
 
 按下文完成实例登记、配置和数据库初始化。跳过构建 Web 镜像的步骤，在 cluster/compose.yaml 的 web 服务使用表中完整摘要替换原 image 值，使用 docker compose up -d --no-build --pull never --wait web 启动。数据库、采集器和转发服务的安装照常执行。源码升级时先还原本地 image 名称，避免给固定摘要构建新镜像。
 
 | Compose 服务 | 固定镜像 |
 |---|---|
-| web | `ghcr.io/adm-cube-infra/cube-usage@sha256:537f545ad1f7cdc0b730124b0a4d6eb27bc95f27af974f520f485fb9f1ba0b16` |
+| web | `ghcr.io/adm-cube-infra/cube-usage@sha256:3b1b9f18c3e465f1bb28753f34e9c9b2dbd39c44109a2bb05ba635f21ab9bf4d` |
 
 在目标 Docker 主机执行。
 
 ```sh
 set -eu
 unset DOCKER_DEFAULT_PLATFORM
-image=ghcr.io/adm-cube-infra/cube-usage@sha256:537f545ad1f7cdc0b730124b0a4d6eb27bc95f27af974f520f485fb9f1ba0b16
+image=ghcr.io/adm-cube-infra/cube-usage@sha256:3b1b9f18c3e465f1bb28753f34e9c9b2dbd39c44109a2bb05ba635f21ab9bf4d
 docker pull "$image"
 test "$(docker image inspect "$image" --format '{{.Os}}/{{.Architecture}}')" = "$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')"
-test "$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = dd3a391f408a689c7ed5e52b6a061ca79a7b7ddd
+test "$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = 26cf41333f6dcbfb728ef02acd88baea4fe0331c
 ```
 
 源码构建与 GHCR 路径二选一。已有站点先备份数据库、数据目录和 Compose 文件，保留旧镜像。检查数据库兼容后再切换，失败时恢复旧 image 引用并用 --no-build --pull never 重建对应服务。参考部署可以使用[切换与回滚工具](https://github.com/adm-cube-infra/Docs/blob/main/deployment/ghcr.md)。
@@ -417,7 +419,7 @@ systemctl is-active cube-forward accounting-collector
 
 ## 异机采集维护
 
-台账主机 W 使用[门户受限 SSH 通道](https://github.com/adm-cube-infra/Portal/blob/main/Deploy.md#异机-usage-的采集凭据与来源地址)接收维护操作。更新 W 上的 Portal 接收端 `site_keys.py` 与本仓库的 `cluster/scripts/node_lifecycle.py`，确认管理机 M 已登记 W 并固定其 SSH 主机密钥。台账清单、数据库和门户必须指向同一节点 UUID。每个计算节点只向一个站点写入，不要在 M 重复创建 W 已接管的采集账号。
+台账主机 W 使用[门户受限 SSH 通道](https://github.com/adm-cube-infra/Portal/blob/main/Deploy.md#手动接入异机-usage-的采集凭据与来源地址)接收维护操作。更新 W 上的 Portal 接收端 `site_keys.py` 与本仓库的 `cluster/scripts/node_lifecycle.py`，确认管理机 M 已登记 W 并固定其 SSH 主机密钥。台账清单、数据库和门户必须指向同一节点 UUID。每条采集链路只写入其对应站点。一个节点可向多个实例分别上报。不要在 M 重复创建 W 已接管的采集账号。
 
 节点进入维护并在门户轮换凭据时，W 会更新相应转发公钥、采集密码和 MySQL 采集账号。待门户确认后再检查新采样。计算节点换 IP 时，管理机核验主机身份后通知 W 更新 `cluster/applications.json` 和 `/home/usageN/.ssh/authorized_keys` 的 `from=`。核对范围只包含新来源，保留原命令和端口限制。若操作中断，保留 W 的 `cN/secrets/writer-change.json`，恢复连通后从门户重试。脱离和归档仍通过原有站点通道执行。
 
