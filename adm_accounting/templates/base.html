@@ -16,16 +16,17 @@
       {% if account_menu %}
       {% set settings = request.path == '/settings' %}
       {% set available = (nodes|selectattr('2')|map(attribute='0')|list) if settings else (g.nodes or nodes) %}
-      {% set managed = available if settings else (g.managed or []) %}
+      {% if g.history %}{% set available = g.nav_nodes %}{% endif %}
+      {% set managed = available if settings or g.history else (g.managed or []) %}
       {% set global_admin = settings or g.get('usage_global_admin', (g.principal or identity)[1]=='admin') %}
-      {% set current = g.node or request.args.get('node') or (available|first) %}
+      {% set current = (available|first) if g.history else (g.node or request.args.get('node') or (available|first)) %}
       <nav class="top-nav" aria-label="工作台">
         <a href="/" {% if request.path=='/' %}aria-current="page"{% endif %}>工作台</a>
-        {% if available and not g.history %}
-        <a href="/cluster" {% if request.path=='/cluster' %}aria-current="page"{% endif %}>集群汇总</a>
-        <a href="/report/?node={{ current }}&amp;metric=cpu&amp;metric=ram&amp;query=1" {% if request.path=='/report/' %}aria-current="page"{% endif %}>{{ '资源台账' if managed else '我的用量' }}</a>
+        {% if available %}
+        <a href="/cluster" {% if request.path=='/cluster' and not g.history %}aria-current="page"{% endif %}>集群汇总</a>
+        <a href="/report/?node={{ current }}&amp;metric=cpu&amp;metric=ram&amp;query=1" {% if request.path=='/report/' and not g.history %}aria-current="page"{% endif %}>{{ '资源台账' if managed else '我的用量' }}</a>
         {% endif %}
-        {% if managed and not g.history %}<a href="/monitor/?node={{ current if current in managed else managed|sort|first }}" {% if request.path=='/monitor/' %}aria-current="page"{% endif %}>实时监控</a>{% endif %}
+        {% if managed %}<a href="/monitor/?node={{ current if current in managed else managed|sort|first }}" {% if request.path=='/monitor/' %}aria-current="page"{% endif %}>实时监控</a>{% endif %}
         {% if global_admin %}<a href="/cluster?history=1"{% if g.history %} aria-current="page"{% endif %}>节点历史</a><a href="/settings" {% if settings %}aria-current="page"{% endif %}>管理员设置</a>{% endif %}
       </nav>
       {% endif %}

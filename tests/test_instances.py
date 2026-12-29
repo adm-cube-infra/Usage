@@ -97,6 +97,28 @@ class InstanceTests(unittest.TestCase):
         cur.fetchone.return_value = (3, 2, json.dumps(ok["node_uuids"]))
         self.assertIn("error", bindings.dispatch(dict(op="list",node="c1",node_uuid=self.b),cur))
 
+    def test_history_navigation_targets_only_current_scoped_nodes(self):
+        with patch.object(cluster, "connect") as conn, patch.object(auth, "lookup") as lookup:
+            cursor = conn.return_value.__enter__.return_value.cursor.return_value.__enter__.return_value
+            def admin(_):
+                g.cube_scope = {"c2"}
+                return ("alice", "admin")
+            lookup.side_effect = admin
+            client = create_app().test_client()
+            for retired in ([], [("c1", "old", self.a, 1)]):
+                cursor.fetchall.side_effect = [[("c0",), ("c2",)], retired]
+                with patch.object(cluster, "node_totals", return_value=[]):
+                    doc = client.get("/cluster?history=1" + ("&node=c1" if retired else ""))
+                self.assertEqual(doc.status_code, 200)
+                nav = doc.text.split('class="top-nav"', 1)[1].split("</nav>", 1)[0]
+                self.assertEqual(nav.count("<a "), 6)
+                self.assertEqual(nav.count('aria-current="page"'), 1)
+                self.assertIn('/cluster?history=1" aria-current="page"', nav)
+                self.assertIn('/report/?node=c2', nav)
+                self.assertIn('/monitor/?node=c2', nav)
+                self.assertNotIn("node=c1", nav)
+                self.assertNotIn("node=c0", nav)
+
     def test_history_is_read_only_for_global_admins(self):
         with patch.object(cluster, "connect") as conn, patch.object(auth, "lookup") as lookup:
             cursor = conn.return_value.__enter__.return_value.cursor.return_value.__enter__.return_value

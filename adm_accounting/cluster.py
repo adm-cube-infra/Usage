@@ -47,6 +47,12 @@ def visible_nodes():
         if history and g.principal[1] != "admin":
             abort(403)
         g.history = history
+        if history:
+            # Global admins can inspect retired nodes. Header links must still
+            # target enabled, in-scope nodes, even when history is empty.
+            cur.execute("SELECT node_id FROM cluster_node WHERE enabled AND NOT retired ORDER BY node_id")
+            g.nav_nodes = [row[0] for row in cur.fetchall()
+                           if "cube_scope" not in g or row[0] in g.cube_scope]
         cur.execute(
             "SELECT node_id,label,instance_uuid,retired FROM cluster_node "
             "WHERE IF(%s,retired,enabled AND NOT retired) ORDER BY node_id", (history,)
