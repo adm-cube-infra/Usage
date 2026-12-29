@@ -40,16 +40,16 @@ test "$(docker image inspect "$image" --format '{{index .Config.Labels "org.open
 在门户 **应用管理** 登记独立内网 HTTPS 地址，需要外网时同时填写公网地址。保存后打开 **接入配置**，将整份 JSON 通过受保护渠道保存到 `/root/lab/usage/access.json`，权限 0600。目录用 `install -d -m700 /root/lab/usage` 创建。每个实例使用独立目录、域名、端口、凭据和数据卷。不要把密钥写进仓库。
 
 ```bash
-APP=usage PORT=9446
+APP=usage
 
 set -euo pipefail
 cd /root/lab
 source ./site
 export WEB_IP=${WEB_IP:-$M}
 umask 077
-# APP 为本次实例目录名，PORT 为本机接收端独占的回环端口
+# APP 为本次实例目录名，接收端自动创建实例专用的 Unix Socket
 mkdir -p "$APP"
-export APP PORT
+export APP
 python3 - <<'PY'
 from pathlib import Path
 import json,os,re
@@ -59,12 +59,11 @@ r=d["receiver"]
 kind,=r["clients"]
 assert kind=="usage" and r["site"]==d["client_id"] and re.fullmatch(kind+"[a-f0-9]{20}",r["site"])
 assert re.fullmatch("[a-z0-9.-]+",d["CUBE_INTERNAL_HOST"])
-r["port"]=int(os.environ["PORT"])
 for name,value in {"receiver.json":json.dumps(r),"oidc":d["client_secret"],"slo":r["clients"][kind],"site":r["site"],"host":d["CUBE_INTERNAL_HOST"]}.items():
     (p/name).write_text(value)
 PY
 export SITE=$(cat "$APP/site") HOST=$(cat "$APP/host")
-bash edge/install-receiver "$APP/receiver.json" web.crt web.key
+bash edge/install-receiver "$APP/receiver.json"
 if [[ $WEB_IP != "$M" ]]; then
   if [[ ! -s /etc/cube-edge/$SITE/trust.pem ]]; then
     bash edge/install-web-trust "$SITE" usage-web-1 ca.crt web.pub "$ID"
@@ -75,7 +74,8 @@ else
 fi
 test -s "$USAGE_CA"
 systemctl is-active "cube-edge-$SITE"
-sed "s/9444/$PORT/g" edge/module.nginx >"/etc/nginx/$APP-module.inc"
+test -S "/run/cube-edge-$SITE/snapshot.sock"
+sed "s/@SITE@/$SITE/g;s/@MGMT@/$M/g" edge/module.nginx >"/etc/nginx/$APP-module.inc"
 ```
 
 ## 2. 初始化 Web 和数据库
@@ -398,7 +398,7 @@ systemctl is-active cube-forward accounting-collector
 
 ## 上线后的地址与密钥变更
 
-接收端使用与 Portal 同版的完整 `edge/` 目录。安装器会在 `/etc/cube-edge/<实例 ID>/app-path` 保存接入目录的绝对路径，并安装 `site_keys.py`。保留接入目录的 `access.json`、`site`、`receiver.json` 和凭据文件，目录仅限 root 写入。每个实例单独建目录和 Compose 项目。已有实例升级时，用原监听端口执行本文的 install-receiver 步骤，异机还需重新安装 [Portal 的受限 SSH 接收程序](https://github.com/adm-cube-infra/Portal/blob/main/Deploy.md)。
+接收端使用与 Portal 同版的完整 `edge/` 目录。安装器会在 `/etc/cube-edge/<实例 ID>/app-path` 保存接入目录的绝对路径，并安装 `site_keys.py`。保留接入目录的 `access.json`、`site`、`receiver.json` 和凭据文件，目录仅限 root 写入。每个实例单独建目录和 Compose 项目。已有实例升级时，重新执行本文的 install-receiver 步骤并更新 Nginx 的 module 配置后重载，异机还需重新安装 [Portal 的受限 SSH 接收程序](https://github.com/adm-cube-infra/Portal/blob/main/Deploy.md)。
 
 1. 先让应用进入维护并等待策略生效。轮换会重建业务 Web 容器，提前通知使用者。
 2. 在应用管理中点击“轮换接入密钥”。管理端根据实例 ID 分发 OIDC、推送、统一退出和身份关联密钥，台账另有摘要密钥。若显示同步中，检查 `cube-policy`、`cube-cert@*` 和接收端日志。请勿用旧接入配置覆盖更新后的文件。
