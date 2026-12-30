@@ -13,7 +13,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from .core import Aggregate, Flag, Metric, SECOND, WindowSchedule, distribute
-from .gpu import GpuProcess, available, gpu_metrics
+from .gpu import GpuProcess, SmWindows, available, gpu_metrics
 from .host import (BOOT_ID, account_list, audit_processes, cron_cpu_delta, cron_usage,
                    host_cpu, host_memory, mono_us, slices_for, wall_us)
 from .login import Login
@@ -167,7 +167,8 @@ class Collector:
             else:
                 sample = lambda n=name: self.host_sample(n)
             self.providers[name] = Sampler(name, interval, sample, close)
-        self.delay = max([4 * SECOND] + [
+        self.sm_windows = SmWindows()
+        self.delay = max([7 * SECOND] + [
             int(2 * p.interval * SECOND) for n, p in self.providers.items() if n != "audit"])
         self.dropped = 0
 
@@ -204,6 +205,11 @@ class Collector:
             "at_us": end, "latency_us": elapsed, "error": error,
             "interval": self.providers[name].interval,
         }
+        if name == "nvidia":
+            if (error or not previous or previous[4] or end <= self.closed
+                    or not 750_000 <= monotonic - previous[1] <= 1_250_000
+                    or abs(end - previous[0] - (monotonic - previous[1])) > 50_000):
+                self.sm_windows.reset()
         if end <= self.closed:
             return
         bucket, span = self.schedule.bucket(end - 1)
@@ -258,7 +264,16 @@ class Collector:
                                         ("id", "index", "vendor", "model", "pci", "driver", "capacity", "quality")}
             self.known_gpu[dev["id"]]["at_us"] = now
         self.live[name] = {"at_us": now, "devices": data}
-        return gpu_metrics(data, self.identities)
+        metrics = gpu_metrics(data, self.identities)
+        if name == "nvidia":
+            window = self.sm_windows.observe(data, now)
+            if window:
+                start, facts = window
+                for bucket, span, left, right in self.schedule.portions(max(start, self.closed), now):
+                    for user, device, value, flags in facts:
+                        key = (bucket, span, user, device, int(Metric.GPU_SM_COMBINED))
+                        self.facts.setdefault(key, Aggregate()).add(value, right - left, flags)
+        return metrics
 
     def host_facts(self, name, data, now, previous):
         values, system, observed_users, cron = data

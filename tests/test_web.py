@@ -537,3 +537,73 @@ class GpuTest(unittest.TestCase):
         query.reset_mock()
         self.assertIsNone(provider.effective_memory("card"))
         query.assert_not_called()
+
+    def test_nvidia_replays_per_pid_window_without_recounting_old_samples(self):
+        provider = Nvidia.__new__(Nvidia)
+        provider.started_us = 10 * SECOND
+        provider.process_samples = {}
+        provider.process_activity = {}
+        provider.nv = SimpleNamespace(nvmlDeviceGetProcessUtilization=object(), NVML_ERROR_NOT_FOUND=6,
+                                      NVML_ERROR_NOT_SUPPORTED=3, NVML_ERROR_FUNCTION_NOT_FOUND=13)
+
+        def sample(pid, stamp, sm):
+            return SimpleNamespace(pid=pid, timeStamp=stamp, smUtil=sm)
+
+        before_start = sample(1, 9_900_000, 60)
+        initial = sample(2, 10_800_000, 12)
+        late = sample(3, 10_700_000, 0)
+        invalid = sample(2, 11_500_000, 2**32 - 1)
+        provider.query = Mock(side_effect=[
+            ([initial, before_start], 0), ([invalid, initial, late], 0), (None, 6), (None, 6),
+            ([initial, late], 0), (None, 3),
+        ])
+        with patch("adm_accounting.gpu.wall_us") as now:
+            now.return_value = 11 * SECOND
+            recent, fresh, active, status = provider.utilization("a", "card-0")
+            self.assertEqual((recent, fresh, active, status),
+                             ({1: (60, 9_900_000), 2: (12, 10_800_000)}, {2}, {1, 2}, "supported"))
+            now.return_value = 12 * SECOND
+            recent, fresh, active, status = provider.utilization("a", "card-0")
+            self.assertEqual((recent[3], recent[2], fresh, active, status),
+                             ((0, 10_700_000), (12, 10_800_000), {3}, {2, 3}, "supported"))
+            provider.query.assert_called_with(provider.nv.nvmlDeviceGetProcessUtilization, "card-0", 9 * SECOND)
+            self.assertEqual(provider.utilization("b", "card-1"), ({}, set(), set(), "no_new_sample"))
+            now.return_value = 13 * SECOND
+            recent, fresh, active, status = provider.utilization("a", "card-0")
+            self.assertEqual((recent, fresh, active, status),
+                             ({2: (12, 10_800_000), 3: (0, 10_700_000)}, set(), set(), "no_new_sample"))
+            now.return_value = 14 * SECOND
+            self.assertEqual(provider.utilization("a", "card-0"), ({}, set(), set(), "no_new_sample"))
+            self.assertEqual(provider.utilization("a", "card-0"), ({}, set(), set(), "unsupported"))
+
+    def test_live_vram_lower_bound_does_not_become_a_historical_fact(self):
+        partial = self.device("partial", (1, 2))
+        partial["processes"][1]["vram"] = None
+        transient = self.device("transient", (1,))
+        transient.update(vendor="NVIDIA", complete=False, memory_complete=True)
+        with patch("adm_accounting.gpu.process", return_value={"uid": 1, "start": 1, "boot": "fixture"}):
+            recorded = gpu_metrics([partial, transient], {1: "user"})
+        self.assertEqual([value for user, _, kind, value, *_ in recorded if user and kind == Metric.VRAM],
+                         [None, None])
+        self.assertEqual([device["users"][0]["vram"] for device in (partial, transient)], [10, 10])
+        self.assertTrue(partial["users"][0]["vram_partial"])
+        self.assertFalse(transient["users"][0]["vram_partial"])
+        self.assertEqual(partial["unattributed_vram"], 80)
+
+    def test_cached_sm_is_live_only_and_cannot_follow_a_reused_pid(self):
+        device = self.device("card", (1,))
+        device.update(vendor="NVIDIA")
+        row = device["processes"][0]
+        row.update(recent_sm=0, sample_us=10 * SECOND)
+        context = {"uid": 1, "start": 1, "boot": "fixture"}
+        with patch("adm_accounting.gpu.process", return_value=context):
+            recorded = gpu_metrics([device], {1: "user"})
+        self.assertEqual(device["users"][0]["recent_sm"], 0)
+        self.assertIsNone(next(value for user, _, kind, value, *_ in recorded if user and kind == Metric.GPU_SM))
+
+        with patch("adm_accounting.gpu.process", side_effect=[None, context]) as identify:
+            gpu_metrics([device], {1: "user"})
+            identify.assert_called_with(1, reject_mps=True)
+        self.assertIsNone(row["recent_sm"])
+        self.assertIsNone(row["sample_us"])
+        self.assertEqual(device["users"][0]["vram"], 10)

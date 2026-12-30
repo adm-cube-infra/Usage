@@ -40,7 +40,7 @@
   <div class="section-header"><h2>GPU 设备与进程</h2></div>
   <div class="table-scroll" tabindex="0"><table><thead><tr><th>设备</th><th>PCI</th><th>整卡 GPU %</th><th>整卡显存 GiB</th><th>驱动和设备预留显存 GiB</th><th>未归属显存 GiB</th><th>进程利用率能力</th></tr></thead><tbody id="devices"></tbody></table></div>
   <details class="inset"><summary>GPU 进程</summary>
-    <div class="table-scroll" tabindex="0"><table><thead><tr><th>GPU</th><th>PID</th><th>用户</th><th>VRAM GiB</th><th>SM 实测 %</th><th>驱动样本时间</th></tr></thead><tbody id="processes"></tbody></table></div>
+    <div class="table-scroll" tabindex="0"><table><thead><tr><th>GPU</th><th>PID</th><th>用户</th><th>VRAM GiB</th><th>SM 综合 %（5 秒）</th><th>最近实测时间</th></tr></thead><tbody id="processes"></tbody></table></div>
   </details>
 </section>
 <section class="panel chart-panel">
@@ -51,7 +51,7 @@
       <option value="ram_legacy">用户 RAM 旧口径 GiB</option>
       <option value="cron_ram">用户 cron RAM 估算 GiB</option>
       <option value="device_busy">整卡 GPU 利用率</option><option value="vram">显存 GiB</option>
-      <option value="sm">用户 GPU SM 实测利用率</option><option value="exclusive">用户 GPU 独占推断利用率</option>
+      <option value="sm">用户 GPU SM 实测利用率</option><option value="combined">用户 GPU SM 综合利用率</option><option value="exclusive">用户 GPU 独占推断利用率</option>
     </select></label>
     <label>用户<select name="user" id="trend-user"><option value="">整机 / 整卡</option></select></label>
     <label>设备<select name="device" id="trend-device"><option value="">请选择</option></select></label>

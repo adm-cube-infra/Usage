@@ -36,6 +36,7 @@ REPORT_DEFINITION = (
     "普通用户的系统 cron CPU 从补采启用时并入用户 CPU，cron RAM 估算另列。"
     "跨 RAM 口径的分组采用新口径数据，覆盖率对应纳入的时段。"
     "峰值为采样峰值。显存按设备归属，不包含厂商保留量。",
+    "SM 综合按 5 秒汇总有效实测值，完整窗口内持续驻留且无样本时按推定空闲计 0%。"
     "GPU 的 SM 实测与整卡独占推断分别展示。存在多个进程或共享时，只使用可以可靠归属的观测。"
     "用户汇总按所选 GPU 的共同有效观测计算平均占用与显存合计。一张卡占用全程为 100%，两张为 200%。"
     "占用表示观察到 GPU 上下文，设备利用率在 GPU 明细中展示。",
@@ -394,6 +395,7 @@ def add_monitor(app, zone):
                  "ram_legacy": (Metric.RAM_WITH_RECLAIMABLE_SLAB, GIB),
                  "cron_ram": (Metric.CRON_RAM, GIB),
                  "device_busy": (Metric.GPU_BUSY, 1000), "vram": (Metric.VRAM, GIB),
+                 "combined": (Metric.GPU_SM_COMBINED, 1000),
                  "sm": (Metric.GPU_SM, 1000), "exclusive": (Metric.GPU_INFERRED, 1000)}
         if hours not in (1, 6, 24, 72, 168) or metric not in kinds:
             raise ValueError("请选择有效的历史范围与指标。")
@@ -403,7 +405,7 @@ def add_monitor(app, zone):
         # Rising display duration uses coarser time groups but continues to read only base facts.
         cadence = (60 if hours <= 24 else 600) * SECOND
         with connect("monitor", autocommit=True) as db, db.cursor() as cur:
-            if not uid and metric in {"ram_legacy", "cron_ram", "sm", "exclusive"}:
+            if not uid and metric in {"ram_legacy", "cron_ram", "sm", "combined", "exclusive"}:
                 return jsonify(points=[])
             cur.execute("""SELECT /*+ MAX_EXECUTION_TIME(8000) */ bucket_us DIV %s AS k,
                 SUM(integral),SUM(valid_us) FROM metric WHERE bucket_us >= %s AND bucket_us < %s
