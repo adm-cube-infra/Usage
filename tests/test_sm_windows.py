@@ -21,12 +21,26 @@ class SmWindowTest(unittest.TestCase):
             card = device(tick, value)
             result = windows.observe([card], tick * SECOND)
             if tick == 5:
-                self.assertEqual(result, (0, [("A", "card", 30000, 0)]))
+                self.assertEqual(result, (0, [("A", "card", 12000, Flag.IDLE_ESTIMATE)]))
             if 5 <= tick < 10:
-                self.assertEqual(card["users"][0]["sm_window"]["value"], 30)
+                self.assertEqual(card["users"][0]["sm_window"]["value"], 12)
+                self.assertEqual(card["users"][0]["sm_window"]["idle_count"], 3)
                 self.assertFalse(card["processes"][0]["sm_window"]["estimated_idle"])
         self.assertEqual(result, (5 * SECOND, [("A", "card", 0, Flag.IDLE_ESTIMATE)]))
         self.assertTrue(card["users"][0]["sm_window"]["estimated_idle"])
+
+    def test_fixed_denominator_and_zero_provenance(self):
+        for count in range(6):
+            with self.subTest(measured=count):
+                windows = SmWindows()
+                windows.observe([device(0)], 0)
+                for tick in range(1, 6):
+                    value = 60 if tick <= count else None
+                    card = device(tick, value)
+                    result = windows.observe([card], tick * SECOND)
+                flag = Flag.IDLE_ESTIMATE if count < 5 else 0
+                self.assertEqual(result, (0, [("A", "card", count * 12000, flag)]))
+                self.assertEqual(card["processes"][0]["sm_window"]["idle_count"], 5 - count)
 
     def test_incomplete_windows_do_not_infer_zero(self):
         for reason in ("unsupported", "nvml_error_9", "reuse", "missing", "invalid", "multi"):

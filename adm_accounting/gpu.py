@@ -359,6 +359,8 @@ def available(vendor, helper):
 class SmWindows:
     """Summarize five consecutive one-second intervals for stable NVIDIA processes."""
 
+    INTERVALS = 5
+
     def __init__(self):
         self.reset()
 
@@ -404,18 +406,21 @@ class SmWindows:
 
         result = None
         self.display = {key: value for key, value in self.display.items() if key in current}
-        if self.rounds == 5:
+        if self.rounds == self.INTERVALS:
             facts = []
             self.display = {}
             if 4.5 * SECOND <= now - self.start <= 5.5 * SECOND:
                 for key, values in self.samples.items():
-                    avg = round(sum(v for v, _ in values) * 1000 / len(values)) if values else 0
+                    # Only complete windows reach this point. Missing engine samples contribute zero.
+                    avg = sum(v for v, _ in values) * 1000 // self.INTERVALS
+                    idle_count = self.INTERVALS - len(values)
                     self.display[key] = {
                         "value": avg / 1000, "estimated_idle": not values, "end_us": now,
+                        "idle_count": idle_count,
                         "sample_us": values[-1][1] if values else None,
                     }
                     if key in self.single:
-                        flags = 0 if values else Flag.IDLE_ESTIMATE
+                        flags = Flag.IDLE_ESTIMATE if idle_count else 0
                         facts.append((key[1], key[0], avg, flags))
             result = self.start, facts
             self.start = now
