@@ -12,23 +12,23 @@ footer_text: "实验室计算平台"
 
 ## 使用 GHCR 预构建镜像
 
-Linux AMD64 和 ARM64 共用一个索引。Docker 在拉取时自动选择本机架构。本文使用镜像版本 `v0.1.0-rc.9`，对应 [源码提交](https://github.com/adm-cube-infra/Usage/commit/26cf41333f6dcbfb728ef02acd88baea4fe0331c)。
+Linux AMD64 和 ARM64 共用一个索引。Docker 在拉取时自动选择本机架构。本文使用镜像版本 `v0.1.0-rc.16`，对应 [源码提交](https://github.com/adm-cube-infra/Usage/commit/dc4893874c42f1ea12b2af711ba1c0f2691f92b9)。
 
 按下文完成实例登记、配置和数据库初始化。跳过构建 Web 镜像的步骤，在 cluster/compose.yaml 的 web 服务使用表中完整摘要替换原 image 值，使用 docker compose up -d --no-build --pull never --wait web 启动。数据库、采集器和转发服务的安装照常执行。源码升级时先还原本地 image 名称，避免给固定摘要构建新镜像。
 
 | Compose 服务 | 固定镜像 |
 |---|---|
-| web | `ghcr.io/adm-cube-infra/cube-usage@sha256:3b1b9f18c3e465f1bb28753f34e9c9b2dbd39c44109a2bb05ba635f21ab9bf4d` |
+| web | `ghcr.io/adm-cube-infra/cube-usage@sha256:04e853f3a8fd93e0cb5bdf1ea7fbb65ef8889f36f510a36a103370d38e17012b` |
 
 在目标 Docker 主机执行。
 
 ```sh
 set -eu
 unset DOCKER_DEFAULT_PLATFORM
-image=ghcr.io/adm-cube-infra/cube-usage@sha256:3b1b9f18c3e465f1bb28753f34e9c9b2dbd39c44109a2bb05ba635f21ab9bf4d
+image=ghcr.io/adm-cube-infra/cube-usage@sha256:04e853f3a8fd93e0cb5bdf1ea7fbb65ef8889f36f510a36a103370d38e17012b
 docker pull "$image"
 test "$(docker image inspect "$image" --format '{{.Os}}/{{.Architecture}}')" = "$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')"
-test "$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = 26cf41333f6dcbfb728ef02acd88baea4fe0331c
+test "$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = dc4893874c42f1ea12b2af711ba1c0f2691f92b9
 ```
 
 源码构建与 GHCR 路径二选一。已有站点先备份数据库、数据目录和 Compose 文件，保留旧镜像。检查数据库兼容后再切换，失败时恢复旧 image 引用并用 --no-build --pull never 重建对应服务。参考部署可以使用[切换与回滚工具](https://github.com/adm-cube-infra/Docs/blob/main/deployment/ghcr.md)。
