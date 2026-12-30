@@ -44,8 +44,10 @@ def lookup(role):
     absolute, idle = session_limits()
     with connect(role, autocommit=True) as db, db.cursor() as cur:
         key = digest(token)
+        # Report and monitor accounts have no SELECT grant for display_name.
+        label = "a.display_name" if role == "portal" else "NULL"
         cur.execute(
-            """SELECT a.name,a.role,s.seen_us,a.issuer,a.subject,s.cube_session FROM portal_session s
+            f"""SELECT a.name,a.role,s.seen_us,a.issuer,a.subject,s.cube_session,{label} FROM portal_session s
            JOIN portal_account a ON a.name=s.account AND a.generation=s.generation
            WHERE a.enabled=1 AND s.token_hash=%s AND s.created_us>%s AND s.seen_us>%s""",
             (key, now - absolute, now - idle),
@@ -59,7 +61,7 @@ def lookup(role):
     if not row:
         return None
     if row[3] is not None:
-        from .cube import external_role, web_session
+        from .cube import AVATAR_PORTALS, external_role, web_session
 
         if not web_session(row[4], row[5]):
             return None
@@ -69,6 +71,9 @@ def lookup(role):
             revoke()
             return None
         g.external = True
+        g.cube_username = row[6] if row[6] and row[6] != row[4] else None
+        g.avatar_portal = AVATAR_PORTALS.get(request.host)
+        g.cube_subject = row[4]
         return row[0], current
     return row[:2]
 

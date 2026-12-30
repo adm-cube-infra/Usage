@@ -1,4 +1,5 @@
 """Exercise the sparse writer and real report rollups without requiring a GPU."""
+import json
 import sqlite3
 import unittest
 from contextlib import closing, nullcontext
@@ -26,6 +27,34 @@ class BitOr:
 
 
 class SparseTest(unittest.TestCase):
+    def test_combined_sm_mixes_sparse_idle_and_measured_windows(self):
+        db = self.enterContext(closing(sqlite3.connect(":memory:")))
+        db.create_aggregate("BIT_OR", 1, BitOr)
+        db.executescript("""
+            CREATE TABLE metric(bucket_us,span_us,identity_id,device_id,metric_type,part,
+                                integral,valid_us,low_value,high_value,observations,flags);
+            CREATE TABLE zero_coverage(bucket_us,span_us,device_id,metric_type,part,
+                                       valid_us,observations,flags,identity_ids);
+            INSERT INTO metric VALUES (0,10000000,'a','card',15,1,300000000000,5000000,60000,60000,1,0),
+                                      (0,10000000,'a','card',5,1,60000000000,1000000,60000,60000,1,0);
+        """)
+        facts, zeros = partition_facts([
+            [0, 10 * SECOND, "a", "card", Metric.GPU_SM_COMBINED,
+             0, 5 * SECOND, 0, 0, 1, Flag.IDLE_ESTIMATE]
+        ])
+        self.assertFalse(facts)
+        row = zeros[0]
+        db.execute("INSERT INTO zero_coverage VALUES (?,?,?,?,2,?,?,?,?)",
+                   [*row[:7], json.dumps(row[7])])
+        f = report.Filters(0, 10 * SECOND, "base", "gpu", (), (), ("gpu",), ZoneInfo("UTC"), 1)
+        data = {r[4]: r[5:] for r in report.fact_query(Cursor(db), f, 10)}
+        combined = report.cell(data[Metric.GPU_SM_COMBINED], 10 * SECOND, 1000)
+        measured = report.cell(data[Metric.GPU_SM], 10 * SECOND, 1000)
+        self.assertEqual(combined[:3], (30, 60, 0))
+        self.assertEqual(combined[4:], (100, Flag.IDLE_ESTIMATE))
+        self.assertEqual(measured[:3], (60, 60, 60))
+        self.assertEqual(measured[4:], (10, 0))
+
     def test_only_verified_user_zero_is_sparse(self):
         def row(user, kind, value, flags=0, duration=10):
             return [0, 10, user, "", kind, value, duration, value, value, 2, flags]

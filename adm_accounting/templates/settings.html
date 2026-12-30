@@ -10,7 +10,7 @@
   {% if sync %}
   <p>管理节点 · {{ {'ok':'角色同步成功','pending':'正在同步','failed':'角色同步失败，等待重试'}.get(sync.roles,'未知') }}</p>
   <div class="table-scroll"><table>
-    <thead><tr><th>计算节点</th><th>推送连接</th><th>权限复核</th><th>上次成功回执（UTC）</th></tr></thead>
+    <thead><tr><th>计算节点</th><th>推送连接</th><th>权限复核</th><th>上次成功回执（北京时间）</th></tr></thead>
     <tbody>{% for n, revision, online, result, last in sync.rows %}
     <tr><td>{{ n }} · v{{ revision }}</td><td>{{ '在线' if online else '离线' }}</td><td>{{ result }}</td><td>{{ last }}</td></tr>
     {% endfor %}</tbody>

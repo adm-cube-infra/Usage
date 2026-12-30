@@ -152,6 +152,9 @@ def apply(connection, key, created, data):
                     ON DUPLICATE KEY UPDATE name=IF(incoming.last_us>=identity.last_us,incoming.name,identity.name),
                     state=IF(incoming.last_us>=identity.last_us,incoming.state,identity.state),
                     last_us=GREATEST(identity.last_us,incoming.last_us)""", rows)
+            if data.get("node_uuid") and (rows := data.get("native")):
+                cur.executemany("INSERT IGNORE INTO native_identity "
+                                "(identity_id,uid,name,first_us,subject) VALUES (%s,%s,%s,%s,%s)", rows)
             if rows := data.get("names"):
                 cur.executemany("INSERT IGNORE INTO identity_name VALUES (%s,%s,%s)", rows)
             if rows := data.get("devices"):

@@ -22,6 +22,7 @@ class Metric(IntEnum):
     RAM_WITH_RECLAIMABLE_SLAB = 12
     CRON_RAM = 13
     RAM = 14
+    GPU_SM_COMBINED = 15
 
 
 class Flag(IntFlag):
@@ -36,6 +37,7 @@ class Flag(IntFlag):
     INFERRED = 256
     IDENTITY = 512
     RAM_LEGACY = 1024
+    IDLE_ESTIMATE = 2048
 
 
 @dataclass(slots=True)

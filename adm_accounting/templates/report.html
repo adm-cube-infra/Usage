@@ -20,7 +20,7 @@
   <h1>{{ '我的用量' if personal else '资源台账' }}</h1><span class="secondary">{{ f.zone }} · ISO 周从周一开始</span>
 </div>
 <details class="panel filter-box" {% if not queried or f.missing_required_selection %}open{% endif %}>
-<summary><span data-icon="settings">查询条件</span><span class="secondary">{{ start_date }} 至 {{ end_date }} · {{ granularities[f.granularity] }}</span></summary>
+<summary><span>{{ icon("settings") }}查询条件</span><span class="secondary">{{ start_date }} 至 {{ end_date }} · {{ granularities[f.granularity] }}</span></summary>
 <form class="filters" method="get">
   {% if g.history %}<input type="hidden" name="history" value="1">{% endif %}
   <input type="hidden" name="node_uuid" value="{{ g.node_uuids[g.node] }}">
@@ -118,7 +118,7 @@
     {% if period %}<h3>{{ period }}</h3>{% endif %}
     <div class="table-scroll" tabindex="0">
       <table>
-        <thead><tr>{% for name in headers %}<th scope="col">{{ name }}</th>{% endfor %}</tr></thead>
+        <thead><tr>{% for name in headers %}<th scope="col"><button type="button" class="table-sort">{{ name }}</button></th>{% endfor %}</tr></thead>
         <tbody>{% for row in rows %}<tr>{% for value in row %}<td{% if value is none %} class="na"{% elif value is number %} data-sort-value="{{ value }}"{% endif %}>{{ value|display }}</td>{% endfor %}</tr>{% endfor %}</tbody>
       </table>
     </div>

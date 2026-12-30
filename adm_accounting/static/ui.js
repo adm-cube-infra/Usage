@@ -6,10 +6,11 @@
   let mode;
   function apply(value) {
     mode = ["dark", "light"].includes(value) ? value : "system";
+    root.dataset.themeMode = mode;
     root.dataset.theme =
       mode === "system" ? (system.matches ? "dark" : "light") : mode;
     document
-      .querySelectorAll("[data-theme-mode]")
+      .querySelectorAll("button[data-theme-mode]")
       .forEach((b) =>
         b.setAttribute("aria-pressed", String(b.dataset.themeMode === mode)),
       );
@@ -26,58 +27,14 @@
   window.addEventListener("storage", (e) => {
     if (e.key === key) apply(e.newValue);
   });
-  const paths = {
-    cube: "M12 2 22 7.5v9L12 22 2 16.5v-9ZM2 7.5 12 13l10-5.5M12 13v9M7 5l10 5.5",
-    system: "M3 4h18v13H3zM8 21h8m-4-4v4",
-    light:
-      "M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5",
-    dark: "M21 14A9.5 9.5 0 0 1 10 3 9.5 9.5 0 1 0 21 14Z",
-    grid: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
-    server: "M3 3h18v7H3zM3 14h18v7H3zM6 6.5h1m-1 11h1m5-11h5m-5 11h5",
-    terminal: "M3 4h18v16H3zM7 9l3 3-3 3m6 0h4",
-    shield: "M12 2 4 5v6c0 6 5 9 8 11 3-2 8-5 8-11V5ZM8.5 11.5 11 14l5-5",
-    user: "M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21v-2a6 6 0 0 1 6-5h4a6 6 0 0 1 6 5v2",
-    usage: "M3 3v18h18M8 16v-5m5 5V6m5 10V9",
-    ai: "M12 2q1 9 10 10-9 1-10 10-1-9-10-10 9-1 10-10ZM19 2v5m-2.5-2.5h5",
-    overleaf: "M20 3C6 3 2 9 5 16c7 5 16 1 15-13ZM3 21 15 9",
-    key: "M21 8a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 12 3 21m2-2 3 3m0-6 2 2",
-    report: "M5 2h10l4 4v16H5zM9 10h6m-6 4h6m-6 4h4",
-    monitor: "M2 12h5l3-8 4 16 3-8h5",
-    settings:
-      "M3 6h5m4 0h9M3 12h10m4 0h4M3 18h3m4 0h11M8 4h4v4H8zm5 6h4v4h-4zm-7 6h4v4H6z",
-    arrow: "M5 12h14m-6-6 6 6-6 6",
-    history: "M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l3 2",
-  };
-  window.cubeIcon = (name) =>
-    '<svg class="glyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' +
-    (paths[name] || paths.cube) +
-    '"/></svg>';
   document.addEventListener("DOMContentLoaded", () => {
-    document
-      .querySelectorAll("[data-icon]")
-      .forEach((el) =>
-        el.insertAdjacentHTML("afterbegin", cubeIcon(el.dataset.icon)),
-      );
-    for (const bar of document.querySelectorAll(".themes")) {
-      for (const [value, label] of Object.entries({
-        system: "跟随系统",
-        light: "浅色",
-        dark: "深色",
-      })) {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.dataset.themeMode = value;
-        b.title = label;
-        b.setAttribute("aria-label", label);
-        b.innerHTML = cubeIcon(value);
-        b.onclick = () => {
-          apply(value);
-          try {
-            localStorage.setItem(key, value);
-          } catch {}
-        };
-        bar.append(b);
-      }
+    for (const b of document.querySelectorAll("button[data-theme-mode]")) {
+      b.onclick = () => {
+        apply(b.dataset.themeMode);
+        try {
+          localStorage.setItem(key, mode);
+        } catch {}
+      };
     }
     apply(mode);
   });
@@ -175,4 +132,136 @@ document.addEventListener("DOMContentLoaded", () => {
   } catch {}
   select(location.hash.slice(1) || fallback);
   window.addEventListener("hashchange", () => select(location.hash.slice(1)));
+});
+
+// Anchor the server clock to the response, independent of device clock skew.
+(() => {
+  let anchor, timer;
+  const server = new Intl.DateTimeFormat("sv-SE", {
+    timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+  });
+  const pad = n => String(n).padStart(2, "0");
+  function localStamp(d) {
+    const offset = -d.getTimezoneOffset();
+    const mins = Math.abs(offset) % 60;
+    const zone = "UTC" + (offset < 0 ? "−" : "+") + Math.floor(Math.abs(offset) / 60) +
+      (mins ? ":" + pad(mins) : "");
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) +
+      " " + [d.getHours(), d.getMinutes(), d.getSeconds()].map(pad).join(":") + " " + zone;
+  }
+  function tick() {
+    clearTimeout(timer);
+    const clock = document.querySelector(".site-foot .server-clock");
+    if (!clock || document.hidden) return;
+    const now = new Date();
+    const local = document.querySelector(".site-foot .local-clock");
+    const remote = anchor === undefined ? null : anchor + performance.now();
+    const value = remote === null ? "—" : server.format(remote);
+    clock.textContent = "服务器 " + value + " CST (UTC+8)";
+    local.textContent = "本地 " + localStamp(now);
+    // Wake when either clock rolls over, even if network latency placed
+    // the two second boundaries a few milliseconds apart.
+    const next = 1000 - Math.max(now.getMilliseconds(), remote % 1000);
+    timer = setTimeout(tick, Math.ceil(next) + 2);
+  }
+  function sync(ms) {
+    if (Number(ms) > 0) anchor = Number(ms) - performance.now();
+    tick();
+  }
+  window.cubeClockResponse = response => sync(response.headers.get("X-Cube-Time"));
+  document.addEventListener("DOMContentLoaded", () => {
+    const ms = Number(document.querySelector(".server-clock")?.dataset.epoch);
+    const navigation = performance.getEntriesByType("navigation")[0];
+    if (ms > 0 && !anchor) anchor = ms - (navigation?.responseStart || performance.now());
+    tick();
+  });
+  document.addEventListener("visibilitychange", tick);
+  window.addEventListener("pageshow", tick);
+  window.addEventListener("pagehide", () => clearTimeout(timer));
+})();
+
+document.addEventListener("DOMContentLoaded", () => {
+  const nav = document.querySelector(".top-nav");
+  const current = nav?.querySelector("[aria-current]");
+  if (current && nav.scrollWidth > nav.clientWidth)
+    nav.scrollLeft += current.getBoundingClientRect().left - nav.getBoundingClientRect().left - (nav.clientWidth - current.offsetWidth) / 2;
+  const narrow = matchMedia("(max-width:700px)");
+  for (const box of document.querySelectorAll(".table-scroll")) {
+    const table = box.querySelector("table");
+    if (!table?.tHead || !table.tBodies.length) continue;
+    const head = Array.from(table.tHead.rows[0].cells, c => c.textContent.trim());
+    const pin = head.findIndex(label => ["用户名","计算账号","用户"].includes(label));
+    if (pin < 0) continue;
+    const report = !!box.closest(".report-period");
+    const extra = head.map((label, i) => report && i !== pin &&
+      (label === "UID" || label === "身份状态" || /覆盖|质量|最小|cron |峰值 %|GiB·小时/.test(label)));
+    const compact = extra.some(Boolean) && extra.filter(v => !v).length > 1;
+    function decorate(row) {
+      if (row.cells.length !== head.length) return;
+      const cell = row.cells[pin];
+      if (cell.classList.contains("pin-cell")) return;
+      cell.classList.add("pin-cell");
+      if (report && row.parentElement === table.tBodies[0]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "row-details";
+        button.textContent = cell.textContent;
+        button.setAttribute("aria-haspopup", "dialog");
+        button.title = "查看全部指标";
+        cell.replaceChildren(button);
+        button.onclick = () => {
+          const dialog = document.createElement("dialog");
+          dialog.className = "metric-details";
+          dialog.setAttribute("aria-label","用户指标");
+          dialog.innerHTML = '<div><strong></strong><button type="button" class="outline" autofocus>关闭</button></div><dl></dl>';
+          dialog.querySelector("strong").textContent = cell.textContent;
+          const list = dialog.querySelector("dl");
+          head.forEach((name,i) => {
+            if (i === pin) return;
+            const dt = document.createElement("dt"), dd = document.createElement("dd");
+            dt.textContent = name;
+            dd.textContent = row.cells[i].textContent;
+            list.append(dt, dd);
+          });
+          dialog.querySelector("button").onclick = () => dialog.close();
+          dialog.onclose = () => dialog.remove();
+          document.body.append(dialog);
+          dialog.showModal();
+        };
+      }
+      if (compact) extra.forEach((hide,i) => {if (hide) row.cells[i].classList.add("extra-metric");});
+    }
+    box.dataset.pin = head[pin];
+    for (const row of table.rows) decorate(row);
+    const tools = document.createElement("div");
+    tools.className = "table-tools";
+    const hint = document.createElement("span");
+    hint.textContent = "↔ 横向滚动查看更多";
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "outline";
+    tools.append(hint,toggle);
+    box.before(tools);
+    box.classList.toggle("compact-data",compact);
+    function update() {
+      const active = box.classList.contains("compact-data");
+      toggle.hidden = !compact || !narrow.matches || !table.tBodies[0].querySelector(".pin-cell");
+      toggle.textContent = active ? "全部指标" : "精简显示";
+      toggle.setAttribute("aria-expanded",String(!active));
+      hint.hidden = box.scrollWidth <= box.clientWidth + 1;
+      tools.hidden = !box.clientWidth || (toggle.hidden && hint.hidden);
+    }
+    toggle.onclick = () => {box.classList.toggle("compact-data");update();};
+    new MutationObserver(changes => {
+      for (const change of changes) for (const row of change.addedNodes)
+        if (row.nodeName === "TR") decorate(row);
+      update();
+    }).observe(table.tBodies[0], {childList:true});
+    const resize = new ResizeObserver(update);
+    resize.observe(box);
+    resize.observe(table);
+    narrow.addEventListener("change",update);
+    update();
+  }
 });

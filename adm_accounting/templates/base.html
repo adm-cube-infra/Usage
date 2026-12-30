@@ -3,16 +3,32 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}资源管理{% endblock %} · {{ config.HOST_LABEL }}</title>
+  <title>{% block title %}资源管理{% endblock %}{% if request.path != "/" %} · Cube Usage{% endif %}</title>
   <script src="/assets/ui.js"></script>
   <link rel="stylesheet" href="{% block css %}/assets/style.css{% endblock %}">
   {% if account_menu %}<script defer src="/assets/account-menu.js"></script>{% endif %}
   {% block head %}{% endblock %}
 </head>
+{% macro icon(name) -%}
+  {% set paths = {
+    "usage": "M3 20V10h4v10zM10 20V4h4v16zM17 20V7h4v13z",
+    "work": "M3 4h18v16H3zM3 10h18M10 10v10",
+    "archive": "M3 4h18v5H3zM5 9v11h14V9M10 13h4",
+    "cube": "M12 2 22 7.5v9L12 22 2 16.5v-9ZM2 7.5 12 13l10-5.5M12 13v9M7 5l10 5.5",
+    "system": "M3 4h18v13H3zM8 21h8m-4-4v4",
+    "light": "M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5",
+    "dark": "M21 14A9.5 9.5 0 0 1 10 3 9.5 9.5 0 1 0 21 14Z",
+    "grid": "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+    "report": "M5 2h10l4 4v16H5zM9 10h6m-6 4h6m-6 4h4",
+    "monitor": "M2 12h5l3-8 4 16 3-8h5",
+    "settings": "M3 6h5m4 0h9M3 12h10m4 0h4M3 18h3m4 0h11M8 4h4v4H8zm5 6h4v4h-4zm-7 6h4v4H6z",
+  } %}
+  <svg class="glyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="{{ paths[name] }}"/></svg>
+{%- endmacro %}
 <body>
   <header class="site-header">
     <div class="site-header-inner">
-      <a class="brand" data-icon="cube" href="/">Cube Usage <span>{{ config.HOST_LABEL }}</span></a>
+      <a class="brand" href="/">{{ icon("usage") }}Cube Usage</a>
       {% if account_menu %}
       {% set settings = request.path == '/settings' %}
       {% set available = (nodes|selectattr('2')|map(attribute='0')|list) if settings else (g.nodes or nodes) %}
@@ -21,25 +37,29 @@
       {% set global_admin = settings or g.get('usage_global_admin', (g.principal or identity)[1]=='admin') %}
       {% set current = (available|first) if g.history else (g.node or request.args.get('node') or (available|first)) %}
       <nav class="top-nav" aria-label="工作台">
-        <a href="/" {% if request.path=='/' %}aria-current="page"{% endif %}>工作台</a>
+        <a href="/" {% if request.path=='/' %}aria-current="page"{% endif %}>{{ icon("work") }}工作台</a>
         {% if available %}
-        <a href="/cluster" {% if request.path=='/cluster' and not g.history %}aria-current="page"{% endif %}>集群汇总</a>
-        <a href="/report/?node={{ current }}&amp;metric=cpu&amp;metric=ram&amp;query=1" {% if request.path=='/report/' and not g.history %}aria-current="page"{% endif %}>{{ '资源台账' if managed else '我的用量' }}</a>
+        <a href="/cluster" {% if request.path=='/cluster' and not g.history %}aria-current="page"{% endif %}>{{ icon("grid") }}{{ '集群总览' if managed else '我的集群用量' }}</a>
+        <a href="/report/?node={{ current }}&amp;metric=cpu&amp;metric=ram&amp;query=1" {% if request.path=='/report/' and not g.history %}aria-current="page"{% endif %}>{{ icon("report") }}{{ '资源台账' if managed else '我的用量' }}</a>
         {% endif %}
-        {% if managed %}<a href="/monitor/?node={{ current if current in managed else managed|sort|first }}" {% if request.path=='/monitor/' %}aria-current="page"{% endif %}>实时监控</a>{% endif %}
-        {% if global_admin %}<a href="/cluster?history=1"{% if g.history %} aria-current="page"{% endif %}>节点历史</a><a href="/settings" {% if settings %}aria-current="page"{% endif %}>管理员设置</a>{% endif %}
+        {% if managed %}<a href="/monitor/?node={{ current if current in managed else managed|sort|first }}" {% if request.path=='/monitor/' %}aria-current="page"{% endif %}>{{ icon("monitor") }}实时监控</a>{% endif %}
+        {% if global_admin %}<a href="/cluster?history=1"{% if g.history %} aria-current="page"{% endif %}>{{ icon("archive") }}已移除节点</a><a href="/settings" {% if settings %}aria-current="page"{% endif %}>{{ icon("settings") }}管理员设置</a>{% endif %}
       </nav>
       {% endif %}
       <div class="site-header-actions">
-        <div class="themes" role="group" aria-label="外观"></div>
+        <div class="themes" role="group" aria-label="外观">
+          {% for mode, label in [('system', '跟随系统'), ('light', '浅色'), ('dark', '深色')] %}
+          <button type="button" data-theme-mode="{{ mode }}" title="{{ label }}" aria-label="{{ label }}">{{ icon(mode) }}</button>
+          {% endfor %}
+        </div>
         {% if account_menu %}
         <details class="account-menu">
-          <summary aria-label="账户菜单"><span class="account-icon" aria-hidden="true"></span></summary>
+          <summary aria-label="账户菜单"><span class="account-icon" aria-hidden="true"{% if g.cube_subject %} data-subject="{{ g.cube_subject }}"{% endif %}{% if g.avatar_portal %} data-portal="{{ g.avatar_portal }}"{% endif %}></span></summary>
           <div class="account-menu-panel">
             {% if not g.external %}<a href="/auth/password">修改密码</a>{% endif %}
             <form method="post" action="/auth/logout">
               <input type="hidden" name="csrf">
-              <button type="submit">退出登录</button>
+              <button type="submit">退出当前登录</button>
               <p class="account-menu-error" role="alert" hidden>退出失败，请重试。</p>
             </form>
           </div>
@@ -48,7 +68,13 @@
       </div>
     </div>
   </header>
-  <main class="{% block mainclass %}container{% endblock %}">{% block body %}{% endblock %}</main>
-<div class="site-foot" role="contentinfo"><span data-icon="cube">ADM Cube</span><span>Cube Usage · 计算资源台账</span></div>
+  <div class="page-scroll">
+    <main class="{% block mainclass %}container{% endblock %}">{% block body %}{% endblock %}</main>
+  </div>
+<div class="site-foot" role="contentinfo"><span>{{ icon("cube") }}ADM Cube</span><div class="foot-meta">
+      <time class="server-clock" data-epoch="{{ server_ms() }}">服务器 —</time>
+      <time class="local-clock">本地 —</time>
+      <span class="foot-note">{{ config.FOOTER_TEXT }}</span>
+    </div></div>
 </body>
 </html>

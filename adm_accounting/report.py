@@ -27,6 +27,7 @@ FLAG_TEXT = {
     Flag.ESTIMATED: "采样估算", Flag.UNSUPPORTED: "接口不支持", Flag.UNATTRIBUTED: "部分或全部无法归属",
     Flag.FAILED: "采集失败", Flag.RESET: "计数器基线重置", Flag.GAP: "采集中断",
     Flag.CLOCK: "墙钟调整", Flag.PARTIAL: "覆盖不完整", Flag.INFERRED: "独占推断",
+    Flag.IDLE_ESTIMATE: "含推定空闲",
     Flag.IDENTITY: "账户身份待核对", Flag.RAM_LEGACY: "RAM 旧口径",
 }
 CSV_LIMIT = 20_000
@@ -238,6 +239,7 @@ class Filters:
             },
             "gpu": {
                 "gpu": ["SM 实测平均 %", "SM 实测峰值 %", "SM 实测覆盖 %", "SM 忙碌等效卡·小时",
+                        "SM 综合平均 %", "SM 综合峰值 %", "SM 综合覆盖 %", "SM 综合忙碌等效卡·小时",
                         "独占推断平均 %", "独占推断峰值 %", "独占推断覆盖 %", "独占推断忙碌卡·小时"],
                 "vram": ["显存平均 GiB", "显存峰值 GiB", "显存 GiB·小时", "显存覆盖 %"],
                 "occupied": ["占用 卡·小时", "占用观测覆盖 %"],
@@ -409,7 +411,7 @@ def fact_query(cur, f, limit):
         filters += ["identity_id=''", "device_id<>''", "metric_type IN (3,4)"]
     else:
         filters += ["device_id<>''", "((identity_id='' AND metric_type=8) OR "
-                    "(identity_id<>'' AND metric_type IN (4,5,6,7,9)))"]
+                    "(identity_id<>'' AND metric_type IN (4,5,6,7,9,15)))"]
     if f.users and f.scope != "devices":
         users = f"identity_id IN ({placeholders(len(f.users))})"
         filters.append(f"(identity_id='' OR {users})" if f.scope == "gpu" else users)
@@ -621,6 +623,7 @@ def history_rows(f, role, limit=CSV_LIMIT):
             present = data.get(Metric.GPU_PRESENT_KNOWN, (None, 0, None, None, 0))
             covers_window = since <= windows[0][0] and checked >= windows[-1][1]
             zeros = max(0, int(known[1] - present[1])) if covers_window else 0
+            combined = cell(data.get(Metric.GPU_SM_COMBINED), expected, 1000)
             actual = data.get(Metric.GPU_SM)
             inferred = data.get(Metric.GPU_INFERRED)
             sm = cell(actual, expected, 1000, zeros if actual and actual[1] else 0)
@@ -630,13 +633,15 @@ def history_rows(f, role, limit=CSV_LIMIT):
             values = [name, linux_uid, state_labels.get(state, state)] + suffix
             if f.wants("gpu"):
                 values += [sm[0], sm[1], sm[4], sm[3] / 100 if sm[3] is not None else None,
+                           combined[0], combined[1], combined[4],
+                           combined[3] / 100 if combined[3] is not None else None,
                            exclusive[0], exclusive[1], exclusive[4],
                            exclusive[3] / 100 if exclusive[3] is not None else None]
             if f.wants("vram"):
                 values += [ram[0], ram[1], ram[3], ram[4]]
             if f.wants("occupied"):
                 values += [occupied[3], occupied[4]]
-            bits = sm[5] | exclusive[5] | ram[5] | occupied[5] | known[4]
+            bits = sm[5] | combined[5] | exclusive[5] | ram[5] | occupied[5] | known[4]
             if min(ram[4], occupied[4], sm[4] + exclusive[4]) < 100:
                 bits |= Flag.PARTIAL
             yield f.row(key, values + [flags_text(bits)])

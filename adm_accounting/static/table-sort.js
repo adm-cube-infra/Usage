@@ -45,12 +45,12 @@ function enableTableSort(table) {
   observer.observe(body, {childList: true});
 
   headers.forEach((header, index) => {
-    const button = document.createElement("button");
+    const button = header.querySelector("button.table-sort") || document.createElement("button");
     button.type = "button";
     button.className = "table-sort";
     button.textContent = header.textContent.trim();
     button.setAttribute("aria-label", button.textContent);
-    header.replaceChildren(button);
+    if (!button.parentNode) header.replaceChildren(button);
     button.addEventListener("click", () => {
       direction = column !== index || direction === 0 ? 1 : direction === 1 ? -1 : 0;
       column = index;

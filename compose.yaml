@@ -9,9 +9,9 @@ services:
     environment:
       MYSQL_ROOT_PASSWORD_FILE: /run/secrets/root
       MYSQL_ROOT_HOST: localhost
-      TZ: UTC
+      TZ: Asia/Shanghai
     command:
-      - --default-time-zone=+00:00
+      - --default-time-zone=+08:00
       - --skip-name-resolve
       - --innodb-buffer-pool-size=384M
       - --max-connections=48
@@ -52,8 +52,10 @@ services:
       retries: 12
     environment:
       ADM_DB_HOST: db
+      ADM_FOOTER_TEXT: ""
       ADM_SERVER: ${ADM_SERVER:-ADM-Server}
       ADM_HOST: ${ADM_HOST:-localhost}
+      TZ: ${ADM_TZ:-Asia/Shanghai}
       ADM_TZ: ${ADM_TZ:-Asia/Shanghai}
       ADM_SESSION_HOURS: ${ADM_SESSION_HOURS:-12}
       ADM_IDLE_MINUTES: ${ADM_IDLE_MINUTES:-30}

@@ -66,6 +66,12 @@ class ConfigTest(unittest.TestCase):
         self.render(False)
         self.assertFalse(self.target.exists())
 
+    def test_footer_text(self):
+        self.data["footer_text"] = "项目 <A> & $LAB"
+        self.render()
+        services = yaml.safe_load((self.target / "compose.yaml").read_text())["services"]
+        self.assertEqual(services["web"]["environment"]["ADM_FOOTER_TEXT"], "项目 <A> & $$LAB")
+
     def test_output(self):
         self.render()
         self.assertEqual(self.target.stat().st_mode & 0o077, 0)

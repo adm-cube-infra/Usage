@@ -81,6 +81,24 @@ def stamp_table(raw, fact):
         """)
 
 
+def native_schema():
+    # Separate from metric views so older collectors keep their six-column contract.
+    mysql(f"""USE accounting;
+    CREATE TABLE IF NOT EXISTS node_native_identity (
+        node_id {ALIAS} NOT NULL DEFAULT '', node_uuid {UUID_TYPE} NOT NULL DEFAULT '',
+        identity_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+        uid INT UNSIGNED NOT NULL, name VARCHAR(128) NOT NULL,
+        first_us BIGINT UNSIGNED NOT NULL, subject {UUID_TYPE} NOT NULL,
+        PRIMARY KEY(node_uuid,identity_id), KEY native_owner(subject,node_uuid),
+        FOREIGN KEY(node_uuid,identity_id) REFERENCES node_identity(node_uuid,id)
+    ) ENGINE=InnoDB;""")
+    stamp_table("node_native_identity", True)
+    mysql("GRANT SELECT ON accounting.node_native_identity TO 'adm_portal'@'%'")
+    for row in mysql("SELECT User FROM mysql.user WHERE Host='%'").splitlines():
+        if re.fullmatch(r"adm_collector_[a-z][a-z0-9]{0,15}", row):
+            mysql(f"GRANT INSERT ON accounting.native_identity TO '{row}'@'%'")
+
+
 def schema(mapping=None):
     if mapping is not None:
         checked_mapping(mapping)
@@ -131,6 +149,7 @@ def schema(mapping=None):
         if not mysql(f"SHOW TABLES FROM accounting LIKE '{raw}'"):
             mysql(f"RENAME TABLE accounting.{table} TO accounting.{raw}")
         stamp_table(raw, True)
+    native_schema()
     for raw in ("identity_owner", "portal_grant"):
         stamp_table(raw, False)
     mysql(f"""USE accounting;
@@ -174,6 +193,8 @@ def provision(node, secret_file, uid):
                 continue
             priv = "SELECT,INSERT,UPDATE" if role == "collector" else "SELECT"
             grants.append(f"GRANT {priv} ON accounting.{table} TO {account};")
+        if role == "collector":
+            grants.append(f"GRANT INSERT ON accounting.native_identity TO {account};")
         view = "writer_identity" if role == "collector" else "cube_instance"
         grants.append(f"GRANT SELECT ON accounting.{view} TO {account};")
         if role == "report":

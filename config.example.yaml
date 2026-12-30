@@ -1,3 +1,5 @@
+# 右下角的自定义文字，留空只显示时钟。
+footer_text: ""
 # 域名不带协议。生产环境可将 host_suffix 设为 ""。
 site:
   # 可直接填管理内网域名，如 management-test.internal.example.org，首装时须可解析。

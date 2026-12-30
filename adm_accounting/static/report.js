@@ -472,7 +472,17 @@ function addPickerActions(_dates, _value, picker) {
 if (window.flatpickr) {
   const locale = {...window.flatpickr.l10ns.zh, firstDayOfWeek: 1,
     yearAriaLabel: "年份", monthAriaLabel: "月份", hourAriaLabel: "小时", minuteAriaLabel: "分钟"};
-  const pickerOptions = {locale, disableMobile: true, allowInput: true};
+  // The calendar lives under body and must not float away from a scrolling input.
+  const scrollArea = document.querySelector(".page-scroll");
+  const pickerOptions = {
+    locale, disableMobile: true, allowInput: true,
+    onOpen: (_, __, picker) => {
+      scrollArea.addEventListener("scroll", picker.close, {once: true});
+    },
+    onClose: (_, __, picker) => {
+      scrollArea.removeEventListener("scroll", picker.close);
+    },
+  };
   const today = reportToday().toISOString().slice(0, 10);
   window.flatpickr(".report-range input[type=date]", {
     ...pickerOptions, dateFormat: "Y-m-d", ariaDateFormat: "Y年n月j日", now: today,

@@ -14,6 +14,9 @@ INSTANCE = Path("/etc/cube-node-uuid")
 _warning = False
 
 
+BINDINGS = Path("/var/lib/cube-bindings")
+
+
 def _permitted():
     data = json.loads(POLICY.read_bytes())
     bundle = data["bundle"]
@@ -26,8 +29,37 @@ def _permitted():
         raise ValueError("Compute snapshot does not match this instance")
     group = "cube-ssh-" + node
     # NSS already applied local UID overrides. Match login names, not the directory UID.
-    return {name for name, user in bundle["users"].items()
+    return {name: user for name, user in bundle["users"].items()
             if user["active"] is True and group in user["groups"]}
+
+
+def native_subject(uid, entry):
+    """Capture provenance only at discovery, never infer it from an old UID."""
+    if os.getenv("ADM_COMPUTE_POLICY") != "1":
+        return None
+    try:
+        name = entry.pw_name
+        user = _permitted()[name]
+        if (user["uid"] != uid or user["gid"] != entry.pw_gid
+                or entry.pw_dir != "/home/" + name
+                or (BINDINGS / "instance").read_text().strip() != os.environ["ADM_NODE_UUID"]
+                or (BINDINGS / "undo").exists()):
+            return None
+        for line in PASSWD.read_text().splitlines():
+            fields = line.split(":")
+            if fields[0] == name or (len(fields) > 2 and fields[2] == str(uid)):
+                return None
+        subject = user["subject"]
+        if not UUID(subject).int or str(UUID(subject)) != subject:
+            return None
+        for file in BINDINGS.glob("*.json"):
+            record = json.loads(file.read_bytes())
+            if (record["subject"] == subject or record["name"] == name
+                    or int(record["uid"]) == uid):
+                return None
+        return subject
+    except (OSError, KeyError, TypeError, ValueError, AttributeError):
+        return None
 
 
 def eligible_uids(config, candidates, busy):

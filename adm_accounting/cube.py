@@ -1,7 +1,8 @@
 """External identities are issuer + opaque subject. Local logins never match by email."""
 
 import json, time
-from datetime import datetime, timezone
+from datetime import datetime
+from zoneinfo import ZoneInfo
 import hashlib
 import hmac
 import http.client
@@ -22,12 +23,14 @@ TOKEN_ISSUER = os.environ.get("CUBE_ISSUER", "")
 ISSUER = (os.environ.get("CUBE_ACCOUNT_NAMESPACE") or TOKEN_ISSUER) if TOKEN_ISSUER else ""
 HOST_SUFFIX = os.environ.get("CUBE_HOST_SUFFIX","")
 BROWSER_SSO = {}
+AVATAR_PORTALS = {}
 PUBLIC_HOST = None
 for side in ("INTERNAL", "EXTERNAL"):
     domain = os.environ.get(f"CUBE_{side}_DOMAIN")
     if domain:
         host = os.environ.get(f"CUBE_{side}_HOST") or "usage" + HOST_SUFFIX + "." + domain
         BROWSER_SSO[host] = "https://id" + HOST_SUFFIX + "." + domain
+        AVATAR_PORTALS[host] = "https://portal" + HOST_SUFFIX + "." + domain
         if side == "EXTERNAL":
             PUBLIC_HOST = host
 
@@ -274,7 +277,7 @@ def sync_status():
                     }.get(item["result"], "待重连")
                     if online
                     else "待重连",
-                    datetime.fromtimestamp(last, timezone.utc).strftime(
+                    datetime.fromtimestamp(last, ZoneInfo("Asia/Shanghai")).strftime(
                         "%m-%d %H:%M:%S"
                     )
                     if last

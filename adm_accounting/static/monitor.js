@@ -5,7 +5,24 @@ const GIB = 1073741824;
 const format = (value, decimals = 2) => value == null ? "N/A" :
   Number(value).toLocaleString("zh-CN", {maximumFractionDigits: decimals});
 const gib = (bytes) => bytes == null ? "N/A" : format(bytes / GIB);
-const dated = (us) => us ? new Date(us / 1000).toLocaleString("zh-CN") : "N/A";
+const dated = (us) => us ? new Date(us / 1000).toLocaleString("zh-CN", {timeZone: "Asia/Shanghai", hour12: false}) : "N/A";
+
+function smReading(row, now) {
+  const summary = row.sm_window;
+  if (!summary || now < summary.end_us || now - summary.end_us > 6_000_000) return null;
+  return {
+    text: summary.estimated_idle ? "0%（推定空闲）" : `${format(summary.value)}%`,
+    time: summary.sample_us ? dated(summary.sample_us) : "—",
+  };
+}
+
+function userVram(row) {
+  if (row.vram == null) return "显存 N/A";
+  if (!row.vram_partial) return `${gib(row.vram)} GiB`;
+  const lowerBound = Math.floor(row.vram / GIB * 100) / 100;
+  return `至少 ${format(lowerBound)} GiB`;
+}
+
 const capabilities = {
   supported: "NVML 进程 SM 已读到样本",
   no_new_sample: "NVML 当前无新样本",
@@ -166,10 +183,18 @@ function render(payload) {
     const cronRamRow = cronRam?.users[user.id];
     const devices = gpu.filter((d) => !d.stale).flatMap((d) =>
       d.users.filter((item) => item.identity === user.id).map((item) => {
-        const utilization = item.sm == null ?
-          (item.inferred == null ? "利用率 N/A" : `独占推断 ${format(item.inferred)}%`) :
-          `SM ${format(item.sm)}%`;
-        return `GPU ${d.index} · ${gib(item.vram)} GiB · ${utilization}`;
+        const reading = smReading(item, payload.at_us);
+        let utilization = item.inferred == null ? "利用率 N/A" : `独占推断 ${format(item.inferred)}%`;
+        if (reading) {
+          utilization = `SM ${reading.text}`;
+        } else if (d.vendor === "NVIDIA") {
+          const processes = d.processes.filter((p) => p.identity === user.id);
+          if (processes.length > 1) {
+            utilization = processes.map((p) =>
+              `PID ${p.pid} · ${smReading(p, payload.at_us)?.text ?? "N/A"}`).join("，");
+          }
+        }
+        return `GPU ${d.index} · ${userVram(item)} · ${utilization}`;
       }));
     const notes = [];
     if (user.state === "review") notes.push("身份待核对");
@@ -198,10 +223,11 @@ function render(payload) {
   }), "暂无 GPU 设备快照。");
   const filterProcesses = liveUserMode === "custom" && selected.size < users.length;
   rows("processes", gpu.filter((d) => !d.stale).flatMap((d) => d.processes.filter((p) =>
-    !filterProcesses || selected.has(p.identity)).map((p) => [
-    `${d.index} · ${d.model}`, p.pid, labels[p.identity] || "未归属",
-    gib(p.vram), format(p.sm), dated(p.sample_us),
-  ])), "暂无符合筛选条件的 GPU 进程。");
+    !filterProcesses || selected.has(p.identity)).map((p) => {
+    const reading = smReading(p, payload.at_us);
+    return [`${d.index} · ${d.model}`, p.pid, labels[p.identity] || "未归属",
+      gib(p.vram), reading?.text ?? "N/A", reading?.time ?? "—"];
+  })), "暂无符合筛选条件的 GPU 进程。");
   rows("health", Object.entries(payload.providers).map(([key, p]) => [key, p.error ||
     (globalStale || p.stale ? "过期" : "正常"), `${p.interval} s`, `${format(p.latency_us / 1000)} ms`, dated(p.at_us)]),
   "暂无 Provider 状态。");
@@ -247,7 +273,7 @@ async function refreshHistory() {
     status.textContent = "请选择 GPU 设备。";
     return;
   }
-  if (["sm", "exclusive", "ram_legacy", "cron_ram"].includes(type) && !data.get("user")) {
+  if (["sm", "combined", "exclusive", "ram_legacy", "cron_ram"].includes(type) && !data.get("user")) {
     status.textContent = "请选择用户。";
     return;
   }

@@ -220,6 +220,9 @@ def generate(cfg):
     edit(
         "compose.yaml",
         {
+            'ADM_FOOTER_TEXT: ""': "ADM_FOOTER_TEXT: " + yaml.safe_dump(
+                cfg["footer_text"].strip().replace("$", "$$"), default_style='"', allow_unicode=True, width=10000
+            ).strip(),
             "--max-connections=48": "--max-connections=" + str(db["max_connections"]),
             "--innodb-buffer-pool-size=384M": f"--innodb-buffer-pool-size={db['buffer_pool_mib']}M",
         },
@@ -366,6 +369,8 @@ def main():
         parser.error("choose a new output directory")
     try:
         cfg = read(args.config)
+        if isinstance(cfg, dict):
+            cfg.setdefault("footer_text", "")
         shape(cfg, read(ROOT / "config.example.yaml"))
         with tempfile.TemporaryDirectory(
             dir=None if args.check else target.parent

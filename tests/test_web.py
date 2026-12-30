@@ -122,6 +122,63 @@ class AccessTest(unittest.TestCase):
         cur.fetchall.return_value = [("c1", "Lab-Compute-1", "92c2ac0c-dfac-4f3e-87ad-0ad62bb300ed", 0)]
 
 
+    def test_workbench_header_is_ready_before_scripts_and_shows_login_name(self):
+        with (patch("adm_accounting.auth.csrf_token", return_value=("cookie", "csrf")),
+              patch("adm_accounting.cluster.visible_nodes", return_value={"c1": "C1"})):
+            client = create_app("portal").test_client()
+            for cube, role, managed, expected in [
+                (True, "admin", {"c1"}, "Cube ID · 全局管理员 · researcher"),
+                (True, "user", {"c1"}, "Cube ID · 节点管理员 · researcher"),
+                (True, "user", set(), "Cube ID · 普通用户 · researcher"),
+                (False, "user", set(), "独立账户 · 普通用户 · local"),
+            ]:
+                def lookup(_):
+                    g.managed = managed
+                    if cube:
+                        g.external = True
+                        g.cube_username = "researcher"
+                        return "oidc:internal-id", role
+                    return "local", role
+
+                with self.subTest(expected), patch("adm_accounting.auth.lookup", lookup):
+                    html = client.get("/").get_data(as_text=True)
+                    self.assertIn(expected, html)
+                    self.assertNotIn("oidc:internal-id", html)
+                    header = html.split("<header", 1)[1].split("</header>", 1)[0]
+                    self.assertNotIn("ADM Cube", header)
+                    self.assertEqual(header.count("data-theme-mode="), 3)
+                    nav = header.split('<nav class="top-nav"', 1)[1].split("</nav>", 1)[0]
+                    self.assertEqual(nav.count("<svg"), nav.count("<a "))
+                    self.assertEqual(header.count("<svg"), 4 + nav.count("<a "))
+                    self.assertIn("集群总览" if managed else "我的集群用量", nav)
+                    self.assertEqual("已移除节点" in nav, role == "admin")
+                    self.assertIn("退出当前登录", header)
+
+    def test_usage_logout_only_sends_subject_and_session(self):
+        app = create_app("portal")
+        with (app.test_request_context("/", headers={"Cookie": auth.SESSION + "=" + "A" * 43}),
+              patch("adm_accounting.auth.connect") as connect,
+              patch("adm_accounting.cube.web_session", return_value=True) as revoke):
+            cur = connect.return_value.__enter__.return_value.cursor.return_value.__enter__.return_value
+            cur.fetchone.return_value = ("subject", "sid")
+            auth.revoke(logout=True)
+            self.assertNotIn("display_name", cur.execute.call_args_list[0].args[0])
+            revoke.assert_called_once_with("subject", "sid", action="logout")
+
+    def test_display_name_query_stays_within_portal_grant(self):
+        app = create_app("portal")
+        with (app.test_request_context("/", headers={"Cookie": auth.SESSION + "=" + "A" * 43}),
+              patch("adm_accounting.auth.connect") as connect,
+              patch("adm_accounting.cube.web_session", return_value=True),
+              patch("adm_accounting.cube.external_role", return_value="user")):
+            cur = connect.return_value.__enter__.return_value.cursor.return_value.__enter__.return_value
+            for role in ("portal", "monitor", "report"):
+                label = "researcher" if role == "portal" else None
+                cur.fetchone.return_value = ("oidc:internal-id", "user", auth.clock(), "issuer", "sub", "sid", label)
+                self.assertEqual(auth.lookup(role), ("oidc:internal-id", "user"))
+                self.assertEqual("a.display_name" in cur.execute.call_args.args[0], role == "portal")
+                self.assertEqual(g.cube_username, label)
+
     def test_ledger_default_excludes_root_and_star_but_allows_manual_selection(self):
         first = epoch(datetime(2026, 12, 14, tzinfo=ZoneInfo("Asia/Shanghai")))
         span = 60 * SECOND
@@ -463,6 +520,7 @@ class AccessTest(unittest.TestCase):
                 portal = create_app("portal")
                 anonymous = portal.test_client()
                 self.assertNotIn(b'class="account-menu"', anonymous.get("/", base_url=base).data)
+                self.assertEqual(anonymous.get("/auth/api/session", base_url=base).status_code, 401)
                 self.assertEqual(anonymous.get("/auth/api/csrf", base_url=base).status_code, 401)
                 with patch("adm_accounting.auth.lookup", return_value=("viewer", "unprivileged")):
                     self.assertEqual(anonymous.get("/auth/api/csrf", base_url=base).status_code, 403)
@@ -475,6 +533,11 @@ class AccessTest(unittest.TestCase):
                     asset = client.get("/assets/account-menu.js", base_url=base)
                     self.addCleanup(asset.close)
                     self.assertEqual(asset.status_code, 200)
+                    checked = client.get("/auth/api/session", base_url=base)
+                    self.assertEqual(checked.get_json(), {"subject": None})
+                    self.assertIn("no-store", checked.headers["Cache-Control"])
+                    self.assertNotIn("Set-Cookie", checked.headers)
+                    revoke.assert_not_called()
                     issued = client.get("/auth/api/csrf", base_url=base)
                     self.assertEqual(issued.status_code, 200)
                     self.assertIn("no-store", issued.headers["Cache-Control"])
@@ -557,3 +620,73 @@ class GpuTest(unittest.TestCase):
         query.reset_mock()
         self.assertIsNone(provider.effective_memory("card"))
         query.assert_not_called()
+
+    def test_nvidia_replays_per_pid_window_without_recounting_old_samples(self):
+        provider = Nvidia.__new__(Nvidia)
+        provider.started_us = 10 * SECOND
+        provider.process_samples = {}
+        provider.process_activity = {}
+        provider.nv = SimpleNamespace(nvmlDeviceGetProcessUtilization=object(), NVML_ERROR_NOT_FOUND=6,
+                                      NVML_ERROR_NOT_SUPPORTED=3, NVML_ERROR_FUNCTION_NOT_FOUND=13)
+
+        def sample(pid, stamp, sm):
+            return SimpleNamespace(pid=pid, timeStamp=stamp, smUtil=sm)
+
+        before_start = sample(1, 9_900_000, 60)
+        initial = sample(2, 10_800_000, 12)
+        late = sample(3, 10_700_000, 0)
+        invalid = sample(2, 11_500_000, 2**32 - 1)
+        provider.query = Mock(side_effect=[
+            ([initial, before_start], 0), ([invalid, initial, late], 0), (None, 6), (None, 6),
+            ([initial, late], 0), (None, 3),
+        ])
+        with patch("adm_accounting.gpu.wall_us") as now:
+            now.return_value = 11 * SECOND
+            recent, fresh, active, status = provider.utilization("a", "card-0")
+            self.assertEqual((recent, fresh, active, status),
+                             ({1: (60, 9_900_000), 2: (12, 10_800_000)}, {2}, {1, 2}, "supported"))
+            now.return_value = 12 * SECOND
+            recent, fresh, active, status = provider.utilization("a", "card-0")
+            self.assertEqual((recent[3], recent[2], fresh, active, status),
+                             ((0, 10_700_000), (12, 10_800_000), {3}, {2, 3}, "supported"))
+            provider.query.assert_called_with(provider.nv.nvmlDeviceGetProcessUtilization, "card-0", 9 * SECOND)
+            self.assertEqual(provider.utilization("b", "card-1"), ({}, set(), set(), "no_new_sample"))
+            now.return_value = 13 * SECOND
+            recent, fresh, active, status = provider.utilization("a", "card-0")
+            self.assertEqual((recent, fresh, active, status),
+                             ({2: (12, 10_800_000), 3: (0, 10_700_000)}, set(), set(), "no_new_sample"))
+            now.return_value = 14 * SECOND
+            self.assertEqual(provider.utilization("a", "card-0"), ({}, set(), set(), "no_new_sample"))
+            self.assertEqual(provider.utilization("a", "card-0"), ({}, set(), set(), "unsupported"))
+
+    def test_live_vram_lower_bound_does_not_become_a_historical_fact(self):
+        partial = self.device("partial", (1, 2))
+        partial["processes"][1]["vram"] = None
+        transient = self.device("transient", (1,))
+        transient.update(vendor="NVIDIA", complete=False, memory_complete=True)
+        with patch("adm_accounting.gpu.process", return_value={"uid": 1, "start": 1, "boot": "fixture"}):
+            recorded = gpu_metrics([partial, transient], {1: "user"})
+        self.assertEqual([value for user, _, kind, value, *_ in recorded if user and kind == Metric.VRAM],
+                         [None, None])
+        self.assertEqual([device["users"][0]["vram"] for device in (partial, transient)], [10, 10])
+        self.assertTrue(partial["users"][0]["vram_partial"])
+        self.assertFalse(transient["users"][0]["vram_partial"])
+        self.assertEqual(partial["unattributed_vram"], 80)
+
+    def test_cached_sm_is_live_only_and_cannot_follow_a_reused_pid(self):
+        device = self.device("card", (1,))
+        device.update(vendor="NVIDIA")
+        row = device["processes"][0]
+        row.update(recent_sm=0, sample_us=10 * SECOND)
+        context = {"uid": 1, "start": 1, "boot": "fixture"}
+        with patch("adm_accounting.gpu.process", return_value=context):
+            recorded = gpu_metrics([device], {1: "user"})
+        self.assertEqual(device["users"][0]["recent_sm"], 0)
+        self.assertIsNone(next(value for user, _, kind, value, *_ in recorded if user and kind == Metric.GPU_SM))
+
+        with patch("adm_accounting.gpu.process", side_effect=[None, context]) as identify:
+            gpu_metrics([device], {1: "user"})
+            identify.assert_called_with(1, reject_mps=True)
+        self.assertIsNone(row["recent_sm"])
+        self.assertIsNone(row["sample_us"])
+        self.assertEqual(device["users"][0]["vram"], 10)

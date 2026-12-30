@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 from datetime import datetime, timedelta
 from decimal import Decimal
 from itertools import groupby, islice
@@ -60,6 +61,7 @@ REPORT_DEFINITION = (
     "普通用户的系统 cron CPU 从补采启用时并入用户 CPU，cron RAM 估算另列。"
     "跨 RAM 口径的分组采用新口径数据，覆盖率对应纳入的时段。"
     "峰值为采样峰值。显存按设备归属，不包含厂商保留量。",
+    "SM 综合每 5 秒汇总一次，完整窗口中每次正常查询无新样本时按推定空闲计 0%，总和除以 5。"
     "GPU 的 SM 实测与整卡独占推断分别展示。存在多个进程或共享时，只使用可以可靠归属的观测。"
     "用户汇总按所选 GPU 的共同有效观测计算平均占用与显存合计。一张卡占用全程为 100%，两张为 200%。"
     "占用表示观察到 GPU 上下文，设备利用率在 GPU 明细中展示。",
@@ -75,6 +77,8 @@ def create_app(role=None):
     app = Flask(__name__, static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
     app.config["MAX_FORM_MEMORY_SIZE"] = 16 * 1024
+    app.config["FOOTER_TEXT"] = os.getenv("ADM_FOOTER_TEXT", "")
+    app.jinja_env.globals["server_ms"] = lambda: time.time_ns() // 1000000
     app.config["HOST_LABEL"] = os.environ.get("ADM_SERVER", "ADM Cube")
     expected = os.environ.get("ADM_HOST")
     if expected:
@@ -102,13 +106,15 @@ def create_app(role=None):
 
     @app.after_request
     def headers(response):
+        response.headers["X-Cube-Time"] = str(time.time_ns() // 1000000)
         response.headers["Cache-Control"] = "no-store, private"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "same-origin"
+        avatar = " " + g.avatar_portal if response.mimetype == "text/html" and g.get("avatar_portal") else ""
         response.headers["Content-Security-Policy"] = (
             "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
-            "connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+            f"connect-src 'self'{avatar}; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
         )
         return response
 
@@ -194,6 +200,8 @@ def add_portal(app):
     def index():
         identity = auth.lookup("portal")
         g.principal = identity
+        if identity and g.get("external"):
+            cluster.link_native(g.get("cube_subject"), g.get("cube_scope"))
         return page(
             nodes=cluster.visible_nodes() if identity else {},
             identity=identity,
@@ -229,6 +237,11 @@ def add_portal(app):
                 registration=cube.registered(),
             )
         return auth.signed_in(token, next_url)
+
+    @app.get("/auth/api/session")
+    def check_session():
+        auth.require_session("portal", True)
+        return jsonify(subject=g.get("cube_subject")), {"Cache-Control": "no-store"}
 
     @app.get("/auth/api/csrf")
     def issue_csrf():
@@ -569,6 +582,7 @@ def add_monitor(app, zone):
             "cron_ram": (Metric.CRON_RAM, GIB),
             "device_busy": (Metric.GPU_BUSY, 1000),
             "vram": (Metric.VRAM, GIB),
+            "combined": (Metric.GPU_SM_COMBINED, 1000),
             "sm": (Metric.GPU_SM, 1000),
             "exclusive": (Metric.GPU_INFERRED, 1000),
         }
@@ -580,7 +594,7 @@ def add_monitor(app, zone):
         # Rising display duration uses coarser time groups but continues to read only base facts.
         cadence = (60 if hours <= 24 else 600) * SECOND
         with connect("monitor", autocommit=True) as db, db.cursor() as cur:
-            if not uid and metric in {"ram_legacy", "cron_ram", "sm", "exclusive"}:
+            if not uid and metric in {"ram_legacy", "cron_ram", "sm", "combined", "exclusive"}:
                 return jsonify(points=[])
             cur.execute(
                 f"""SELECT /*+ MAX_EXECUTION_TIME(8000) */ bucket_us DIV %s AS k,

@@ -40,6 +40,46 @@ def change_node(cur):
         abort(409)
 
 
+def link_native(subject, scope):
+    """Honor confirmed ownership and stopped sharing; never adopt historical UIDs."""
+    from .cube import ISSUER
+
+    if not ISSUER or not scope or not subject:
+        return
+    with connect("portal") as db, db.cursor() as cur:
+        # Use the same lock order as manual binding and source changes.
+        cur.execute("SELECT sources FROM cube_scope WHERE id=1 FOR SHARE")
+        sources = json.loads(cur.fetchone()[0])
+        if not isinstance(sources, dict):
+            return
+        cur.execute("SELECT name FROM portal_account WHERE issuer=%s AND subject=%s AND enabled FOR UPDATE",
+                    (ISSUER, subject))
+        account = cur.fetchone()
+        if not account:
+            return
+        cur.execute("""SELECT i.node_id,i.node_uuid,i.id FROM node_native_identity p
+            JOIN node_identity i ON i.node_uuid=p.node_uuid AND i.id=p.identity_id
+              AND i.uid=p.uid AND BINARY i.name=BINARY p.name AND i.first_us=p.first_us
+            JOIN cluster_node n ON n.instance_uuid=i.node_uuid AND n.node_id=i.node_id
+            WHERE p.subject=%s AND n.enabled AND NOT n.retired AND i.state='active'
+              AND NOT EXISTS (SELECT 1 FROM identity_owner o
+                              WHERE o.node_uuid=i.node_uuid AND o.identity_id=i.id)
+              AND NOT EXISTS (SELECT 1 FROM node_identity prior
+                              WHERE prior.node_uuid=i.node_uuid AND prior.uid=i.uid AND prior.id<>i.id)
+            ORDER BY i.node_uuid,i.id""", (subject,))
+        for node, instance, identity in cur.fetchall():
+            if node not in scope or sources.get(node) != instance:
+                continue
+            cur.execute("INSERT INTO identity_owner(node_id,identity_id,subject) VALUES(%s,%s,%s)",
+                        (node, identity, subject))
+            cur.execute("SELECT 1 FROM portal_grant WHERE node_uuid=%s AND account=%s AND identity_id=%s",
+                        (instance, account[0], identity))
+            if not cur.fetchone():
+                cur.execute("INSERT INTO portal_grant(node_id,account,identity_id) VALUES(%s,%s,%s)",
+                            (node, account[0], identity))
+        db.commit()
+
+
 def visible_nodes():
     with connect("portal", autocommit=True) as db, db.cursor() as cur:
         # Determine global role before per-node managers are elevated for a single report.
@@ -228,6 +268,7 @@ def setup(app):
         sub = request.json["subject"]
         if not external_role(ISSUER, sub):
             abort(403)
+        link_native(sub, g.cube_scope)
         with connect("portal", autocommit=True) as db, db.cursor() as cur:
             cur.execute(
                 "SELECT enabled,name FROM portal_account WHERE issuer=%s AND subject=%s",

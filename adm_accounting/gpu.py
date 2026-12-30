@@ -8,6 +8,7 @@ from .core import Flag, Metric, SECOND
 from .host import process, wall_us
 
 UNAVAILABLE = (1 << 64) - 1
+SM_MAX_AGE_US = 3 * SECOND
 
 
 def number(value, maximum=UNAVAILABLE - 1):
@@ -26,7 +27,9 @@ class Nvidia:
         self.nv = pynvml
         self.nv.nvmlInit()
         self.driver = self.nv.nvmlSystemGetDriverVersion()
-        self.cursors = {}
+        self.started_us = wall_us()
+        self.process_samples = {}
+        self.process_activity = {}
 
     def close(self):
         self.nv.nvmlShutdown()
@@ -39,21 +42,40 @@ class Nvidia:
 
     def utilization(self, device_id, handle):
         nv = self.nv
-        since = self.cursors.get(device_id, wall_us() - 2 * SECOND)
-        if abs(wall_us() - since) > 30 * SECOND:
-            since = wall_us() - 2 * SECOND
+        now = wall_us()
+        if now < self.started_us:
+            self.started_us = now
+            self.process_samples.clear()
+            self.process_activity.clear()
+        # A device-wide watermark can hide a sample that arrived late for a different PID.
+        since = max(0, now - SM_MAX_AGE_US)
         samples, rc = self.query(nv.nvmlDeviceGetProcessUtilization, handle, since)
-        if rc == nv.NVML_ERROR_NOT_FOUND:
-            return {}, "no_new_sample"
-        if rc:
+        if rc and rc != nv.NVML_ERROR_NOT_FOUND:
             unsupported = (nv.NVML_ERROR_NOT_SUPPORTED, nv.NVML_ERROR_FUNCTION_NOT_FOUND)
-            return {}, "unsupported" if rc in unsupported else f"nvml_error_{rc}"
-        latest = {}
-        for value in sorted(samples, key=lambda item: item.timeStamp):
-            if value.timeStamp > since:
-                latest[value.pid] = (number(value.smUtil, 100), value.timeStamp)
-        self.cursors[device_id] = max((x[1] for x in latest.values()), default=since)
-        return latest, "supported"
+            status = "unsupported" if rc in unsupported else f"nvml_error_{rc}"
+            return {}, set(), set(), status
+        now = wall_us()
+        previous = self.process_samples.get(device_id, {})
+        recent = {pid: sample for pid, sample in previous.items() if 0 <= now - sample[1] <= SM_MAX_AGE_US}
+        activity = {pid: stamp for pid, stamp in self.process_activity.get(device_id, {}).items()
+                    if 0 <= now - stamp <= SM_MAX_AGE_US}
+        fresh = set()
+        active = set()
+        for item in samples or ():
+            stamp = item.timeStamp
+            if not 0 <= now - stamp <= SM_MAX_AGE_US:
+                continue
+            if stamp > activity.get(item.pid, 0):
+                activity[item.pid] = stamp
+                active.add(item.pid)
+            sm = number(item.smUtil, 100)
+            if sm is not None and stamp > recent.get(item.pid, (None, 0))[1]:
+                recent[item.pid] = (sm, stamp)
+                if stamp > self.started_us:
+                    fresh.add(item.pid)
+        self.process_samples[device_id] = recent
+        self.process_activity[device_id] = activity
+        return recent, fresh, active, "supported" if active or fresh else "no_new_sample"
 
     def effective_memory(self, handle):
         nv = self.nv
@@ -97,20 +119,22 @@ class Nvidia:
                             rows[item.pid]["vram"] = None
                     else:
                         rows[item.pid] = {"pid": item.pid, "vram": mem}
-            utilization_by_pid, sm = self.utilization(uuid, handle)
-            now = wall_us()
+            recent, fresh, active, sm = self.utilization(uuid, handle)
             for pid, row in rows.items():
-                value, sampled = utilization_by_pid.get(pid, (None, None))
-                row["sm"] = value if sampled is not None and 0 <= now - sampled <= 3 * SECOND else None
+                value, sampled = recent.get(pid, (None, None))
+                row["sm"] = value if pid in fresh else None
+                row["recent_sm"] = value
+                row["invalid_sm"] = pid in active and pid not in fresh
                 row["sample_us"] = sampled
             # A utilization sample from a PID that already exited cannot establish exclusive ownership.
-            transient = bool(set(utilization_by_pid) - set(rows))
+            transient = bool(active - rows.keys())
+            memory_complete = not any(process_status) and not active_mig
             device = {
                 "id": "nvidia:" + uuid, "vendor": "NVIDIA", "model": model or "NVIDIA",
                 "pci": pci.busId if pci else "", "index": index, "driver": self.driver,
                 "capacity": memory.total if memory else None, "vram": memory.used if memory else None,
                 "busy": number(utilization.gpu, 100) if utilization else None,
-                "complete": not any(process_status) and not active_mig and not transient,
+                "complete": memory_complete and not transient, "memory_complete": memory_complete,
                 "quality": {"process": process_status, "utilization": util_rc, "memory": mem_rc,
                             "process_utilization": sm, "partitioned": active_mig,
                             "interface": "NVML"},
@@ -258,24 +282,30 @@ def gpu_metrics(devices, identities):
         busy = dev["busy"]
         memory = dev["vram"]
         complete = dev["complete"]
+        memory_complete = dev.get("memory_complete", complete)
+        nvidia = dev["vendor"] == "NVIDIA"
         processes = {}
         groups = {}
         for row in dev["processes"]:
             pid = row["pid"]
-            context = process(pid, row["sample_us"], reject_mps=dev["vendor"] == "NVIDIA")
             if pid in processes:
                 # Different contexts or partitions may overlap. Preserve the PID, with unknown bytes.
                 processes[pid]["vram"] = None
-                complete = False
+                complete = memory_complete = False
                 continue
+            context = process(pid, row["sample_us"], reject_mps=nvidia)
+            if context is None and row["sample_us"] is not None and row["sm"] is None:
+                # A cached SM sample can predate a reused PID. Recheck current memory ownership without it.
+                row["recent_sm"] = row["sample_us"] = None
+                context = process(pid, reject_mps=nvidia)
             row["uid"] = context["uid"] if context else None
             row["identity"] = identities.get(row["uid"])
             row["start"] = context["start"] if context else None
             row["boot"] = context["boot"] if context else None
             if context is None or context["uid"] is None:
-                complete = False
+                complete = memory_complete = False
             if context is None:
-                row["sm"] = None
+                row["sm"] = row["recent_sm"] = row["sample_us"] = None
             processes[pid] = row
             if row["identity"]:
                 groups.setdefault(row["identity"], []).append(row)
@@ -289,9 +319,12 @@ def gpu_metrics(devices, identities):
         all_tracked_vram = 0
         live_users = []
         for identity, rows in groups.items():
-            vram = sum(row["vram"] or 0 for row in rows) if complete and all(
-                row["vram"] is not None for row in rows) else None
-            sm = rows[0]["sm"] if complete and len(rows) == 1 else None
+            known_bytes = [row["vram"] for row in rows if row["vram"] is not None]
+            known_vram = sum(known_bytes) if known_bytes else None
+            all_bytes_known = len(known_bytes) == len(rows)
+            vram = known_vram if complete and all_bytes_known else None
+            single = rows[0] if complete and len(rows) == 1 else {}
+            sm = single.get("sm")
             exclusive = complete and len(rows) == len(processes)
             inferred = busy if sm is None and exclusive else None
             source = dev["quality"]["process_utilization"]
@@ -302,13 +335,19 @@ def gpu_metrics(devices, identities):
             emit(Metric.GPU_SM, sm * 1000 if sm is not None else None, identity, 0 if sm is not None else direct_flags)
             emit(Metric.GPU_INFERRED, inferred * 1000 if inferred is not None else None, identity,
                  Flag.INFERRED if inferred is not None else direct_flags)
-            live_users.append({"identity": identity, "vram": vram, "sm": sm, "inferred": inferred})
-            all_tracked_vram += vram or 0
+            live_users.append({
+                "identity": identity, "vram": known_vram,
+                "vram_partial": known_vram is not None and not (memory_complete and all_bytes_known),
+                "sm": sm, "recent_sm": single.get("recent_sm", sm), "sample_us": single.get("sample_us"),
+                "inferred": inferred,
+            })
+            all_tracked_vram += known_vram or 0
         dev["users"] = live_users
         live_memory = dev["effective_vram"]["used"] if "effective_vram" in dev else memory
         dev["unattributed_vram"] = max(0, live_memory - all_tracked_vram) if live_memory is not None else None
         dev["processes"] = list(processes.values())
         dev["complete"] = complete
+        dev["memory_complete"] = memory_complete
     return metrics
 
 
@@ -316,3 +355,81 @@ def available(vendor, helper):
     if vendor == "nvidia":
         return Path("/dev/nvidiactl").exists()
     return Path(helper).is_file() and os.access(helper, os.X_OK)
+
+class SmWindows:
+    """Summarize five consecutive one-second intervals for stable NVIDIA processes."""
+
+    INTERVALS = 5
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.start = None
+        self.rounds = 0
+        self.samples = {}
+        self.display = {}
+
+    def observe(self, devices, now):
+        current = {}
+        single = {}
+        for device in devices:
+            if (not device["complete"] or device["quality"]["process_utilization"]
+                    not in ("supported", "no_new_sample")):
+                continue
+            owners = {}
+            for row in device["processes"]:
+                identity = row["identity"]
+                if not identity:
+                    continue
+                key = (device["id"], identity, row["boot"], row["pid"], row["start"])
+                owners.setdefault(identity, []).append(key)
+                if not row.get("invalid_sm") and row["boot"] and row["start"] is not None:
+                    current[key] = row
+            for user in device["users"]:
+                keys = owners.get(user["identity"], [])
+                if len(keys) == 1 and keys[0] in current:
+                    single[keys[0]] = user
+
+        if self.start is None:
+            self.start = now
+            self.samples = {key: [] for key in current}
+            self.single = set(single)
+        else:
+            self.rounds += 1
+            self.single.intersection_update(single)
+            self.samples = {key: values for key, values in self.samples.items() if key in current}
+            for key, values in self.samples.items():
+                row = current[key]
+                if row["sm"] is not None:
+                    values.append((row["sm"], row["sample_us"]))
+
+        result = None
+        self.display = {key: value for key, value in self.display.items() if key in current}
+        if self.rounds == self.INTERVALS:
+            facts = []
+            self.display = {}
+            if 4.5 * SECOND <= now - self.start <= 5.5 * SECOND:
+                for key, values in self.samples.items():
+                    # Only complete windows reach this point. Missing engine samples contribute zero.
+                    avg = sum(v for v, _ in values) * 1000 // self.INTERVALS
+                    idle_count = self.INTERVALS - len(values)
+                    self.display[key] = {
+                        "value": avg / 1000, "estimated_idle": not values, "end_us": now,
+                        "idle_count": idle_count,
+                        "sample_us": values[-1][1] if values else None,
+                    }
+                    if key in self.single:
+                        flags = Flag.IDLE_ESTIMATE if idle_count else 0
+                        facts.append((key[1], key[0], avg, flags))
+            result = self.start, facts
+            self.start = now
+            self.rounds = 0
+            self.samples = {key: [] for key in current}
+            self.single = set(single)
+
+        for key, summary in self.display.items():
+            current[key]["sm_window"] = summary
+            if key in single:
+                single[key]["sm_window"] = summary
+        return result
