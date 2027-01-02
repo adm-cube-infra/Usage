@@ -189,7 +189,7 @@ def setup(app, page):
     )
     if not ISSUER:
         return
-    from authlib.integrations.flask_client import OAuth
+    from authlib.integrations.flask_client import OAuth, FlaskOAuth2App
     from authlib.integrations.base_client.errors import OAuthError
     from joserfc.errors import JoseError
     from requests import RequestException
@@ -203,8 +203,28 @@ def setup(app, page):
         SESSION_COOKIE_SAMESITE="Lax",
         CUBE_LOGIN=True,
     )
+    class CubeClient(FlaskOAuth2App):
+        # Discovery only advertises the current signer. During overlap the
+        # actual issuer JWKS determines which of our profiles may be used.
+        def load_server_metadata(self):
+            meta = super().load_server_metadata()
+            if meta.get("issuer") != TOKEN_ISSUER or meta.get("jwks_uri") != TOKEN_ISSUER + "jwks/":
+                raise ValueError("unexpected Cube issuer")
+            return dict(meta, id_token_signing_alg_values_supported=["ES384", "ES256", "RS256"])
+
+        def fetch_jwk_set(self, force=False):
+            # Called on SSO callback only. Never retain retired signing keys.
+            keys = super().fetch_jwk_set(force=True)["keys"]
+            accepted = [k for k in keys if k.get("use") == "sig" and k.get("kid") and
+                        (k.get("alg"), k.get("kty"), k.get("crv")) in
+                        {("ES256", "EC", "P-256"), ("ES384", "EC", "P-384"), ("RS256", "RSA", None)}]
+            if not accepted or len({k["kid"] for k in accepted}) != len(accepted):
+                raise ValueError("invalid Cube signing keys")
+            return {"keys": accepted}
+
     client = OAuth(app).register(
         "cube",
+        client_cls=CubeClient,
         client_id=os.environ["CUBE_CLIENT"],
         client_secret=Path("/run/adm/oidc").read_text().strip(),
         server_metadata_url=TOKEN_ISSUER + ".well-known/openid-configuration",
